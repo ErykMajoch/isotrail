@@ -1,7 +1,8 @@
 // Headless browser check of the web app: a GPX file dropped or chosen, the
 // sample walks, the keyboard, reduced motion, every failure the page can
-// show, the scene file it hands back, the controls, the settings it keeps,
-// phone and desktop sizes with an accessibility scan, touch, and memory
+// show, the scene file it hands back, the controls, PNG and GIF downloads,
+// the settings it keeps, phone and desktop sizes with an accessibility
+// scan, touch, and memory
 //
 //   node site/test/page.mjs [chrome|edge] [--webgl] [--site DIR] [--shots DIR]
 //
@@ -219,6 +220,35 @@ async function downloadPngs() {
   return cdp.evaluate('window.__stills');
 }
 
+// Chooses PNG stills or GIF animations, as the switch does
+const chooseFormat = (format) => cdp.evaluate(`window.__controls.format(${JSON.stringify(format)})`);
+
+// Presses the GIF download and waits until the GIFs are saved, cancelled or
+// refused, or until `until` holds
+async function downloadGifs(until = "['saved', 'cancelled', 'failed'].includes(window.__gifs.state)") {
+  await cdp.evaluate("document.getElementById('download-gif').click()");
+  await cdp.waitFor(until, 5 * TIMEOUT_MS);
+  return cdp.evaluate('window.__gifs');
+}
+
+// A GIF file's width and height, from its header
+const gifSize = (bytes) => bytes && bytes.length > 10 && bytes.subarray(0, 6).toString() === 'GIF89a'
+  ? `${bytes.readUInt16LE(6)}x${bytes.readUInt16LE(8)}` : 'none';
+
+// Whether two GIFs show the same frames at the same times, with at most
+// `allowed` of the pixels differing at any moment
+function sameGif(a, b, allowed) {
+  const run = spawnSync('cargo', ['run', '--quiet', '-p', 'isotrail-testkit', '--example', 'compare_gifs', '--', a, b], {
+    cwd: ROOT, encoding: 'utf8',
+  });
+  if (run.status !== 0) return { ok: false, detail: run.stderr.trim().split(/\r?\n/).at(-1) };
+  const found = JSON.parse(run.stdout);
+  return {
+    ok: found.sized && found.length_cs[0] === found.length_cs[1] && found.worst <= allowed * found.pixels,
+    detail: `${found.frames[0]} and ${found.frames[1]} frames, at most ${found.worst} of ${found.pixels} pixels differ`,
+  };
+}
+
 // A PNG file's width and height, from its header
 const pngSize = (bytes) => bytes && bytes.length > 24 ? `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}` : 'none';
 const sha256 = (bytes) => bytes ? createHash('sha256').update(bytes).digest('hex') : 'none';
@@ -285,7 +315,19 @@ const TRIES = {
   units: { value: 'imperial', still: true },
   layout: { value: 'stacked', still: true },
   'credit-extra': { value: 'example.com', still: true },
+  duration: { value: 4, gif: true },
+  intro: { value: 1, gif: true },
+  hold: { value: 2, gif: true },
+  'loop-back': { value: true, gif: true },
+  fps: { value: 12, gif: true },
+  'step-fps': { value: 6, gif: true },
+  orbit: { value: 0, gif: true },
+  pace: { value: 'time', gif: true },
+  'gif-scale': { value: 1, gif: true },
+  loop: { value: 'once', gif: true },
 };
+// GIF options the live diorama also plays with
+const PLAYED = ['duration', 'intro', 'hold', 'loop-back', 'orbit', 'pace'];
 // A theme in Polish, as the configuration guide has it
 const POLISH = `[labels]
 distance = "dystans"
@@ -544,6 +586,26 @@ try {
       if (!tried) continue;
       await cdp.evaluate('window.__controls.reset()');
       for (const [other, value] of Object.entries(tried.with ?? {})) await set(other, value);
+      // The GIF's settings reach its job, and the play button for some
+      if (tried.gif) {
+        await chooseFormat('gif');
+        await set(name, tried.value);
+        const reached = await cdp.evaluate(`({
+          problem: window.__controls.problem(${JSON.stringify(name)}) || (document.getElementById('still-problem').hidden ? '' : document.getElementById('still-problem').textContent),
+          value: window.__gifs.options?.[${JSON.stringify(name)}],
+          attribute: document.getElementById('hike').getAttribute(${JSON.stringify(name)}),
+        })`);
+        check(`control ${name}: reaches the GIF`, reached.value === tried.value && !reached.problem, JSON.stringify(reached));
+        const played = PLAYED.includes(name);
+        check(`control ${name}: ${played ? 'plays on the diorama' : 'leaves the diorama as it is'}`,
+          played ? reached.attribute === String(tried.value) : reached.attribute === null, String(reached.attribute));
+        await chooseFormat('png');
+        if (played) {
+          check(`control ${name}: plays only while a GIF is chosen`,
+            (await cdp.evaluate(`document.getElementById('hike').getAttribute(${JSON.stringify(name)})`)) === null);
+        }
+        continue;
+      }
       // Shown only in the still
       if (tried.still) await showing('still');
       const before = await picture();
@@ -683,6 +745,80 @@ try {
   await showing('live');
   check('still: the switch gives the live view back', (await picture()) === firstPicture);
 
+  // GIFs: the switch, a download, a cancel, the size warning, the limit and
+  // a scene that changes while one is made
+  const shownGroups = () => cdp.evaluate(`({
+    groups: [...document.querySelectorAll('details.group')].filter((group) => !group.hidden).map((group) => group.dataset.group),
+    png: !document.getElementById('download-png').hidden,
+    gif: !document.getElementById('download-gif').hidden,
+  })`);
+  const asPng = await shownGroups();
+  check('gif: hidden until GIF is chosen', !asPng.groups.includes('Animation') && !asPng.groups.includes('Encoding') && asPng.png && !asPng.gif, JSON.stringify(asPng));
+  await chooseFormat('gif');
+  const asGif = await shownGroups();
+  check('gif: the switch shows the animation groups and the GIF button', asGif.groups.includes('Animation') && asGif.groups.includes('Encoding') && !asGif.png && asGif.gif,
+    JSON.stringify(asGif));
+  await set('aspect', 'square');
+  await set('duration', 2);
+  await set('fps', 10);
+  await rm(join(downloads, 'walk.gif'), { force: true });
+  const oneGif = await downloadGifs();
+  const gifFile = await downloaded('walk.gif');
+  check('gif: one file named after the GPX file, as the tool names it', oneGif.state === 'saved' && gifSize(gifFile) === '1080x1080' &&
+    gifFile.length === oneGif.saved[0]?.bytes, `${oneGif.state}, ${gifSize(gifFile)}, ${JSON.stringify(oneGif.saved)}`);
+  check('gif: its size is worked out first', oneGif.estimate?.length === 1 && oneGif.estimate[0] > 0, JSON.stringify(oneGif.estimate));
+  console.log(`     a 2s square GIF: ${gifFile?.length} bytes, estimated ${Math.round(oneGif.estimate?.[0])}, made in ${Math.round(oneGif.ms)}ms`);
+  await set('aspect', 'square,wide');
+  check('gif: the button says how many files', (await cdp.evaluate("document.getElementById('download-gif').textContent")) === 'Download the 2 GIFs');
+  await set('aspect', 'square');
+  await set('duration', 10);
+  const progressing = await downloadGifs("window.__gifs.frame > 20");
+  await shot('11-gif-making');
+  check('gif: progress is shown by frame', await cdp.evaluate(`!document.getElementById('gif-making').hidden &&
+    /^Frame \\d+ of 100$/.test(document.getElementById('gif-count').textContent)`), JSON.stringify(progressing));
+  await rm(join(downloads, 'walk.gif'), { force: true });
+  await cdp.evaluate("document.getElementById('gif-cancel').click()");
+  await cdp.waitFor("window.__gifs.state === 'cancelled'", TIMEOUT_MS);
+  await sleepFor(500);
+  check('gif: cancel stops it and saves nothing', (await cdp.evaluate('window.__gifs.state')) === 'cancelled' &&
+    !(await readdir(downloads)).includes('walk.gif') && (await cdp.evaluate("!document.getElementById('download-gif').hidden")));
+  await set('duration', 2);
+  await cdp.evaluate('window.__gifWarnBytes = 1000');
+  await downloadGifs("window.__gifs.state === 'asking'");
+  check('gif: a large one asks first, with its size', await cdp.evaluate(`!document.getElementById('gif-confirm').hidden &&
+    /^This GIF will be about \\d+KB\\.$/.test(document.getElementById('gif-size-text').textContent)`),
+    await cdp.evaluate("document.getElementById('gif-size-text').textContent"));
+  await shot('12-gif-size');
+  await cdp.evaluate("document.getElementById('gif-stop').click()");
+  await cdp.waitFor("window.__gifs.state === 'cancelled'", TIMEOUT_MS);
+  check('gif: cancel at the question saves nothing', !(await readdir(downloads)).includes('walk.gif'));
+  await downloadGifs("window.__gifs.state === 'asking'");
+  await cdp.evaluate("document.getElementById('gif-anyway').click()");
+  await cdp.waitFor("['saved', 'failed'].includes(window.__gifs.state)", 5 * TIMEOUT_MS);
+  check('gif: made anyway when asked', (await cdp.evaluate('window.__gifs.state')) === 'saved' && Boolean(await downloaded('walk.gif')));
+  await cdp.evaluate('delete window.__gifWarnBytes; window.__gifMaxBytes = 1000');
+  const refusedGif = await downloadGifs();
+  check('gif: one too large for the device is refused, and says why', refusedGif.state === 'failed' &&
+    (await cdp.evaluate("document.getElementById('still-problem').textContent")).includes('more than this device can hold'),
+    await cdp.evaluate("document.getElementById('still-problem').textContent"));
+  await cdp.evaluate('delete window.__gifMaxBytes');
+  await set('fps', 55);
+  check('gif: a speed the tool refuses for a GIF gets its message at once',
+    (await cdp.evaluate("document.getElementById('still-problem').textContent")).includes('is too fast for a GIF'),
+    await cdp.evaluate("document.getElementById('still-problem').textContent"));
+  await set('fps', 10);
+  await set('duration', 10);
+  await downloadGifs('window.__gifs.frame > 10');
+  await set('exaggeration', 12);
+  await cdp.waitFor("window.__gifs.state === 'cancelled'", TIMEOUT_MS);
+  check('gif: a scene that changes stops the GIF and says so', (await cdp.evaluate("document.getElementById('status').textContent")) === 'The scene changed, so the GIF was stopped.',
+    await cdp.evaluate("document.getElementById('status').textContent"));
+  await chooseFormat('png');
+  const backToPng = await shownGroups();
+  check('gif: PNG hides the animation groups again', !backToPng.groups.includes('Animation') && backToPng.png && !backToPng.gif &&
+    (await cdp.evaluate("document.getElementById('hike').getAttribute('duration')")) === null, JSON.stringify(backToPng));
+  await cdp.evaluate('window.__controls.reset()');
+
   // The way back to the command line: the command for each shell and the
   // config file, run with the tool, write the page's PNG files. Detail is
   // set by its control here, so the command carries it
@@ -802,6 +938,34 @@ try {
   check('command: the line for the config file names it', command.withConfig?.sh === "isotrail render 'Tom'\\''s walk.gpx' --config config.toml" &&
     command.withConfig?.powershell === "isotrail render 'Tom''s walk.gpx' --config config.toml", JSON.stringify(command.withConfig));
 
+  // The same for GIFs, which the lines name
+  await chooseFormat('gif');
+  await set('duration', 2);
+  await set('fps', 10);
+  await cdp.evaluate('window.__controls.settled()');
+  const gifCommand = await cdp.evaluate('window.__command');
+  const gifNames = ["Tom's walk-story.gif", "Tom's walk-wide.gif"];
+  for (const name of gifNames) await rm(join(downloads, name), { force: true });
+  const pageGifs = await downloadGifs();
+  check('command: the GIFs are saved', pageGifs.state === 'saved' && pageGifs.saved.map((file) => file.name).join() === gifNames.join(), JSON.stringify(pageGifs.saved));
+  for (const name of gifNames) await downloaded(name);
+  check('command: the lines name the GIF', gifCommand.lines?.sh?.startsWith("isotrail render 'Tom'\\''s walk.gpx' -o 'Tom'\\''s walk.gif' ") &&
+    gifCommand.withConfig?.sh === "isotrail render 'Tom'\\''s walk.gpx' -o 'Tom'\\''s walk.gif' --config config.toml", JSON.stringify(gifCommand.lines));
+  const sameGifs = async (folder, label) => {
+    for (const name of gifNames) {
+      const { ok, detail } = sameGif(join(downloads, name), join(folder, name), allowed);
+      console.log(`     ${label}, ${name}: ${detail}`);
+      check(`${label}: writes the page's ${name}`, ok, detail);
+    }
+  };
+  const gifShFolder = await folderFor('gif-sh', { 'run.sh': `${gifCommand.lines?.sh}\n` });
+  if (await run('sh, GIF', 'sh', ['run.sh'], gifShFolder)) await sameGifs(gifShFolder, 'the sh command for GIFs');
+  const gifConfigFolder = await folderFor('gif-config', { 'config.toml': gifCommand.config ?? '' });
+  if (await run('config, GIF', isotrail, ['render', "Tom's walk.gpx", '-o', "Tom's walk.gif", '--config', 'config.toml'], gifConfigFolder)) {
+    await sameGifs(gifConfigFolder, 'the config file for GIFs');
+  }
+  await chooseFormat('png');
+
   // A word that Windows PowerShell 5.1 would change gets a note there
   await set('title', 'The "Edge"');
   await cdp.evaluate(`(() => {
@@ -896,6 +1060,22 @@ try {
     JSON.stringify(await cdp.evaluate('window.__controls.kept()')));
   await cdp.evaluate('window.__controls.reset()');
   check('kept: reset leaves nothing kept', (await cdp.evaluate('window.__controls.kept()')) === null);
+  await chooseFormat('gif');
+  await set('duration', 4);
+  check('kept: a GIF and its settings', JSON.stringify((await cdp.evaluate('window.__controls.kept()'))?.options) === JSON.stringify({ duration: 4, format: 'gif' }),
+    JSON.stringify(await cdp.evaluate('window.__controls.kept()')));
+  await open(OPTIONS, { keep: true });
+  const gifBack = await cdp.evaluate(`({
+    gif: document.querySelector('input[name="format"][value="gif"]').checked,
+    shown: !document.querySelector('details[data-group="Animation"]').hidden,
+    duration: window.__controls.value('duration'),
+    notice: document.getElementById('kept-text').textContent,
+  })`);
+  check('kept: the GIF comes back after a reload, and is named', gifBack.gif && gifBack.shown && gifBack.duration === 4 &&
+    gifBack.notice === 'This browser kept your settings from last time: GIF animation and Length.', JSON.stringify(gifBack));
+  await cdp.evaluate('window.__controls.reset()');
+  check('kept: reset goes back to PNG', (await cdp.evaluate('window.__controls.kept()')) === null &&
+    (await cdp.evaluate(`document.querySelector('input[name="format"][value="png"]').checked`)));
   const stored = [
     ['another version', JSON.stringify({ version: 0, options: { aspect: 'square' } })],
     ['a broken one', '{"version": 1, "options": {'],

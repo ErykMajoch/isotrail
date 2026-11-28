@@ -2,7 +2,7 @@ use isotrail_bundle::{
     MoonSample, SceneBundle, Season, SunSample, Units, Weather, WeatherDataset, WeatherSample,
 };
 use isotrail_export::{
-    Caption, ClipFrames, DrawnStill, ExportError, GifOptions, GifWriter, Plays, Still,
+    Caption, ClipFrames, DrawnStill, ExportError, GifClip, GifOptions, GifWriter, Plays, Still,
     finished_clip, render_clip, render_still, upscale,
 };
 use isotrail_render::{
@@ -1220,4 +1220,96 @@ fn clip_frames_read_one_by_one_are_the_clip() {
     assert!(moments < whole.len());
     assert_eq!(drawn, moments);
     assert!(one_by_one == whole);
+}
+
+#[test]
+fn a_gif_written_frame_by_frame_is_the_finished_clip() {
+    let gpu = isotrail_testkit::gpu();
+    let bundle = hike_bundle();
+    let framing = Aspect::Square.framing(6).unwrap();
+    let options = OverlayOptions::default();
+    let labels = Labels::built_in();
+    let text = options.text(&bundle, labels).unwrap().text;
+    let overlays = OverlayOptions::fit(&text, None, &OverlayStyle::default(), &framing)
+        .unwrap()
+        .overlays;
+    let look = Look::default();
+    let motion = Motion {
+        timeline: Timeline {
+            duration_s: 2.0,
+            fps: 8,
+            ..Timeline::default()
+        },
+        ..Motion::default()
+    };
+    let gif_options = GifOptions {
+        scale: 2,
+        fps: 8,
+        plays: Plays::Forever,
+    };
+    let caption = Caption {
+        bundle: &bundle,
+        overlays: &overlays,
+        options: &options,
+        labels,
+    };
+    let diorama = overlays.diorama_framing();
+    let mut whole = GifWriter::new(
+        Vec::new(),
+        diorama.width,
+        diorama.height,
+        &look,
+        gif_options,
+    )
+    .unwrap();
+    finished_clip(
+        &gpu,
+        &VoxelMesher::default(),
+        &look,
+        &motion,
+        &caption,
+        |_, frame| whole.push(frame),
+    )
+    .unwrap();
+    let whole = whole.finish().unwrap();
+
+    let renderer = TerrainRenderer::new(&gpu);
+    let mesh = || mesh_within(&VoxelMesher::default(), &bundle, gpu.max_buffer_size()).unwrap();
+    let mut clip = GifClip::new(
+        &gpu,
+        &renderer,
+        &caption,
+        mesh(),
+        &look,
+        &motion,
+        gif_options,
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(clip.len(), 16);
+    let samples = clip.samples(4);
+    assert_eq!(samples.len(), 9);
+    let read: Vec<Frame> = samples
+        .iter()
+        .map(|&index| {
+            clip.draw_sample(&gpu, &renderer, &caption, index);
+            clip.target().read_back(&gpu).unwrap()
+        })
+        .collect();
+    let estimate = clip.estimate(&samples, &read, &caption).unwrap();
+    // Taken in chunks as it is written, as the browser does
+    let mut chunks = Vec::new();
+    while let Some(needs_read) = clip.advance(&gpu, &renderer, &caption) {
+        let read = needs_read.then(|| clip.target().read_back(&gpu).unwrap());
+        clip.push(read, &caption).unwrap();
+        chunks.append(clip.get_mut());
+    }
+    chunks.extend(clip.finish().unwrap());
+    assert!(chunks == whole);
+    let ratio = estimate as f64 / whole.len() as f64;
+    assert!(
+        (0.5..2.0).contains(&ratio),
+        "estimated {estimate} for {}",
+        whole.len()
+    );
 }

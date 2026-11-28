@@ -10,9 +10,10 @@ use isotrail_export::{
     finished_clip,
 };
 use isotrail_options::RenderOptions;
-use isotrail_render::{Background, Fitted, Frame, Gpu, Look, Mesher, Motion, Pace, Walk};
+use isotrail_options::animation::warn_untimed;
+use isotrail_render::{Background, Fitted, Frame, Gpu, Look, Mesher, Motion};
 use isotrail_track::Track;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::bundle::{DataArgs, TimesArg};
 use crate::config::Typed;
@@ -152,11 +153,9 @@ pub fn run(args: &RenderArgs, typed: &Typed) -> anyhow::Result<()> {
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     // --times none has said so already
-    if motion.is_some_and(|motion| motion.pace == Pace::Time)
-        && args.options.data.times != TimesArg::None
-        && !Walk::paced(&bundle, theme.pacing).is_timed()
-    {
-        warn!("the track has no times to pace the route by, so it draws at an even speed");
+    if let Some(motion) = &motion {
+        let said = args.options.data.times == TimesArg::None;
+        warn_untimed(motion, &bundle, theme.pacing, said);
     }
 
     let gpu = Gpu::headless()?;

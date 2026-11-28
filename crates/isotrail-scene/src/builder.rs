@@ -49,11 +49,12 @@ pub fn adjust(scene: &[u8], options: &str) -> Result<Vec<u8>, JsValue> {
 
 /// The `isotrail render` lines and the config file for the JSON options, as
 /// `{ lines, withConfig, windowsPowerShell, config, configFile }`, where each
-/// line is `{ sh, powershell }`
+/// line is `{ sh, powershell }`. `output` names a file other than the usual
+/// PNG, such as `walk.gif`
 #[wasm_bindgen]
-pub fn command(options: &str, input: &str) -> Result<JsValue, JsValue> {
+pub fn command(options: &str, input: &str, output: Option<String>) -> Result<JsValue, JsValue> {
     console_error_panic_hook::set_once();
-    let made = page::command(options, input).map_err(thrown)?;
+    let made = page::command(options, input, output.as_deref()).map_err(thrown)?;
     let lines = |lines: page::Lines| {
         object(&[
             ("sh", lines.sh.into()),

@@ -83,21 +83,40 @@ import '../styles/site.css';
       <div class="after" id="after" hidden>
         <p class="shown" id="shown"></p>
         <ul class="notes" id="notes" aria-label="Notes on this scene"></ul>
+        <fieldset class="format" id="format">
+          <legend>Download as</legend>
+          <label><input type="radio" name="format" value="png" checked> PNG still</label>
+          <label><input type="radio" name="format" value="gif"> GIF animation</label>
+        </fieldset>
         <p class="files">
           <button type="button" id="download-png">Download the PNG</button>
+          <button type="button" id="download-gif" hidden>Download the GIF</button>
           <a id="download">Download the scene file</a>
           <a id="gpx" hidden>Download the sample's GPX file</a>
         </p>
+        <div class="gif-making" id="gif-making" hidden>
+          <progress id="gif-bar" max="1" aria-labelledby="gif-count"></progress>
+          <span id="gif-count"></span>
+          <button type="button" id="gif-cancel">Cancel</button>
+        </div>
+        <div class="gif-confirm" id="gif-confirm" role="alert" hidden>
+          <p id="gif-size-text"></p>
+          <p class="hint">A shorter clip, fewer frames a second or a GIF scale of 1 makes it smaller.</p>
+          <p class="actions">
+            <button type="button" id="gif-anyway">Make it anyway</button>
+            <button type="button" id="gif-stop">Cancel</button>
+          </p>
+        </div>
         <p class="problem" id="still-problem" role="alert" hidden></p>
         <ul class="notes" id="still-notes" aria-label="Notes on the PNG" hidden></ul>
         <p class="caption" id="caption" hidden>
           Credit for the caption: <span id="caption-text"></span>
           <button type="button" id="caption-copy">Copy the credit</button>
-          <span class="hint">The PNG leaves out the data credit, so give it with your post.</span>
+          <span class="hint" id="caption-hint">The PNG leaves out the data credit, so give it with your post.</span>
         </p>
         <details class="command" id="command-set">
           <summary>Make it with the command-line tool</summary>
-          <p class="hint">The same PNG from <a href="https://github.com/ErykMajoch/isotrail#installation">isotrail on your computer</a>.</p>
+          <p class="hint"><span id="command-what">The same PNG from</span> <a href="https://github.com/ErykMajoch/isotrail#installation">isotrail on your computer</a>.</p>
           <fieldset class="shell">
             <legend>Your shell</legend>
             <label><input type="radio" name="shell" value="sh"> sh, on macOS and Linux</label>

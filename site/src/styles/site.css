@@ -58,6 +58,7 @@ summary:focus-visible,
 .controls input:focus-visible,
 .controls select:focus-visible,
 .showing input:focus-visible,
+.format input:focus-visible,
 .controls input[type='time']:focus,
 .drop:has(input:focus-visible) {
   outline: 3px solid var(--focus);
@@ -360,6 +361,54 @@ html:has(.workspace.shown) {
   display: flex;
   align-items: center;
   gap: 0.5rem 1.5rem;
+  flex-wrap: wrap;
+}
+
+/* PNG stills or GIF animations */
+.format {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.75rem 0 0.25rem;
+  padding: 0;
+  border: 0;
+}
+
+.format legend {
+  float: left;
+  margin-right: 0.25rem;
+  padding: 0;
+}
+
+.gif-making {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0;
+}
+
+.gif-making progress {
+  flex: 1 1 10rem;
+  max-width: 20rem;
+}
+
+.gif-making button {
+  padding: 0.2rem 0.6rem;
+}
+
+.gif-confirm {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.gif-confirm .actions {
+  display: flex;
+  gap: 0.5rem;
   flex-wrap: wrap;
 }
 

@@ -245,10 +245,11 @@ impl Settings {
     }
 
     /// An `isotrail render` line for `input` with these settings, leaving
-    /// out those at their defaults, quoted for `shell`
-    pub fn command_line(&self, input: &str, shell: Shell) -> String {
+    /// out those at their defaults, quoted for `shell`. With an `output`, it
+    /// writes that file in place of the usual PNG
+    pub fn command_line(&self, input: &str, output: Option<&str>, shell: Shell) -> String {
         let words: Vec<String> = self
-            .words(input)
+            .words(input, output)
             .iter()
             .map(|word| shell.quoted(word))
             .collect();
@@ -259,16 +260,19 @@ impl Settings {
     /// line as written. It drops double quotes inside a word and empty words,
     /// and a word with a space that ends in a backslash swallows the next one.
     /// PowerShell 7 passes them all
-    pub fn passes_in_windows_powershell(&self, input: &str) -> bool {
-        self.words(input).iter().all(|word| {
+    pub fn passes_in_windows_powershell(&self, input: &str, output: Option<&str>) -> bool {
+        self.words(input, output).iter().all(|word| {
             let spaced = word.contains(char::is_whitespace);
             !word.is_empty() && !word.contains('"') && !(spaced && word.ends_with('\\'))
         })
     }
 
     /// The line's words before quoting
-    fn words(&self, input: &str) -> Vec<String> {
+    fn words(&self, input: &str, output: Option<&str>) -> Vec<String> {
         let mut words = vec!["isotrail".to_owned(), "render".to_owned(), input.to_owned()];
+        if let Some(output) = output {
+            words.extend(["-o".to_owned(), output.to_owned()]);
+        }
         for (_, _, flag) in self.differing() {
             match flag.split_once('=') {
                 None => words.push(flag),
@@ -549,7 +553,7 @@ mod tests {
     fn the_command_line_reads_back_as_the_same_settings() {
         let settings = from_json(MANY);
         for shell in [Shell::Sh, Shell::PowerShell] {
-            let line = settings.command_line("My hike's walk.gpx", shell);
+            let line = settings.command_line("My hike's walk.gpx", None, shell);
             let words = words_in(shell, &line);
             assert_eq!(words[..3], ["isotrail", "render", "My hike's walk.gpx"]);
             let flags: Vec<&str> = words[3..].iter().map(String::as_str).collect();
@@ -567,22 +571,22 @@ mod tests {
                 assert!(line.contains(part), "{part} in {line}");
             }
         }
-        let sh = settings.command_line("My hike's walk.gpx", Shell::Sh);
+        let sh = settings.command_line("My hike's walk.gpx", None, Shell::Sh);
         assert!(sh.contains(r"'My hike'\''s walk.gpx'"), "{sh}");
-        let powershell = settings.command_line("My hike's walk.gpx", Shell::PowerShell);
+        let powershell = settings.command_line("My hike's walk.gpx", None, Shell::PowerShell);
         assert!(powershell.contains("'My hike''s walk.gpx'"), "{powershell}");
-        assert!(settings.passes_in_windows_powershell("My hike's walk.gpx"));
+        assert!(settings.passes_in_windows_powershell("My hike's walk.gpx", None));
     }
 
     #[test]
     fn words_windows_powershell_would_change_are_found() {
         let quoted = from_json(r#"{"title": "The \"Edge\""}"#);
-        assert!(!quoted.passes_in_windows_powershell("walk.gpx"));
+        assert!(!quoted.passes_in_windows_powershell("walk.gpx", None));
         let ending = from_json(r#"{"credit-extra": "a b\\"}"#);
-        assert!(!ending.passes_in_windows_powershell("walk.gpx"));
+        assert!(!ending.passes_in_windows_powershell("walk.gpx", None));
         let plain = from_json(r#"{"title": "Tom's walk! $5 \\ ł"}"#);
-        assert!(plain.passes_in_windows_powershell("walk.gpx"));
-        assert!(!plain.passes_in_windows_powershell(""));
+        assert!(plain.passes_in_windows_powershell("walk.gpx", None));
+        assert!(!plain.passes_in_windows_powershell("", None));
     }
 
     #[test]
@@ -610,7 +614,7 @@ mod tests {
         );
         for shell in [Shell::Sh, Shell::PowerShell] {
             assert_eq!(
-                settings.command_line("hike.gpx", shell),
+                settings.command_line("hike.gpx", None, shell),
                 "isotrail render hike.gpx"
             );
         }

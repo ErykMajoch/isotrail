@@ -2,14 +2,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use isotrail_bundle::SceneBundle;
-use isotrail_export::{DrawnStill, Still, encode_png};
+use isotrail_export::{DrawnStill, Still, check_gif_look, encode_png};
+use isotrail_options::animation::warn_untimed;
+use isotrail_options::data::TimesArg;
+use isotrail_options::encoding::Clip;
 use isotrail_options::frame::Shape;
 use isotrail_options::sun::hike_sun;
 use isotrail_options::theme::theme_from_text;
 use isotrail_options::{RenderOptions, Settings, Typed, heard_while};
 use isotrail_render::{
-    Aim, Fitted, Gpu, Look, Mesher, Overlays, SunState, TerrainMesh, TerrainRenderer, Theme,
-    mesh_within,
+    Aim, Fitted, Gpu, Look, Mesher, Motion, Overlays, SunState, TerrainMesh, TerrainRenderer,
+    Theme, mesh_within,
 };
 use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
@@ -18,7 +21,7 @@ use crate::export::next_task;
 use crate::viewer::{Viewer, failure};
 
 /// Where the warnings `isotrail render` prints about its options come from
-const OPTIONS: &[&str] = &["isotrail_options"];
+pub(crate) const OPTIONS: &[&str] = &["isotrail_options"];
 
 #[wasm_bindgen]
 impl Viewer {
@@ -40,21 +43,68 @@ impl Viewer {
             palette: palette.as_deref(),
             theme: theme.as_deref(),
         };
-        let (planned, warnings) = heard_while(OPTIONS, || self.plan(options, &files, max_pixels));
-        let mut plan = planned?;
-        plan.warnings = warnings;
-        Ok(plan)
+        let (planned, warnings) = heard_while(OPTIONS, || {
+            self.plan(options, &files, max_pixels, Output::Png)
+        });
+        let plan = planned?;
+        Ok(StillsRead {
+            gpu: self.gpu.clone(),
+            renderer: self.renderer.clone(),
+            bundle: plan.bundle,
+            mesher: plan.mesher,
+            mesh: plan.mesh,
+            aim: plan.aim,
+            sun: plan.sun,
+            look: plan.look,
+            scale: plan.render.scale,
+            names: plan.names,
+            overlays: plan.overlays,
+            warnings,
+            caption: plan.caption,
+            next: Cell::new(0),
+            busy: Cell::new(false),
+        })
     }
 }
 
-struct Files<'a> {
-    palette: Option<&'a str>,
-    theme: Option<&'a str>,
+pub(crate) struct Files<'a> {
+    pub palette: Option<&'a str>,
+    pub theme: Option<&'a str>,
+}
+
+/// What kind of files are made
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Output {
+    Png,
+    Gif,
+}
+
+/// What `isotrail render` settles before it draws
+pub(crate) struct Plan {
+    pub render: RenderOptions,
+    pub theme: Theme,
+    pub bundle: Rc<SceneBundle>,
+    pub mesher: Box<dyn Mesher>,
+    pub mesh: TerrainMesh,
+    pub look: Look,
+    pub aim: Aim,
+    pub sun: SunState,
+    /// The clip's, for a GIF
+    pub motion: Option<Motion>,
+    pub names: Vec<String>,
+    pub overlays: Vec<Overlays>,
+    pub caption: Option<String>,
 }
 
 impl Viewer {
     /// `isotrail render`'s steps up to the drawing, in its order
-    fn plan(&self, options: &str, files: &Files, max_pixels: f64) -> Result<StillsRead, JsValue> {
+    pub(crate) fn plan(
+        &self,
+        options: &str,
+        files: &Files,
+        max_pixels: f64,
+        output: Output,
+    ) -> Result<Plan, JsValue> {
         let usage = |error: anyhow::Error| failure("usage", format!("{error:#}"));
         let render: RenderOptions = Settings::from_json(options, "the options")
             .and_then(|settings| settings.options())
@@ -64,7 +114,20 @@ impl Viewer {
             .frame
             .framings(&shapes, render.scale)
             .map_err(usage)?;
-        self.fits(&shapes, &framings, render.scale, max_pixels)?;
+        let mut motion = match output {
+            Output::Png => None,
+            Output::Gif => Some(render.animation.motion(true).map_err(usage)?),
+        };
+        let clip = motion.map(|_| Clip::Gif);
+        render
+            .encoding
+            .check(clip, render.scale, &Typed::default())
+            .map_err(usage)?;
+        let scale = match motion {
+            Some(motion) => render.encoding.gif(render.scale, motion.timeline.fps).scale,
+            None => render.scale,
+        };
+        self.fits(&shapes, &framings, scale, max_pixels)?;
         render.overlay.check().map_err(usage)?;
         let theme = match render.theme.path() {
             Some(path) => {
@@ -81,6 +144,9 @@ impl Viewer {
             .mesher(&Typed::default(), render.scene.terrain(&theme));
         let palette = render.look.palette_with(files.palette).map_err(usage)?;
         let look = render.scene.apply(render.look.look_with(&theme, palette));
+        if output == Output::Gif {
+            check_gif_look(&look).map_err(|error| failure("usage", error))?;
+        }
         let mut bundle = self.bundle.clone();
         if let Some(exaggeration) = render.exaggeration {
             Rc::make_mut(&mut bundle).grid.exaggeration = exaggeration;
@@ -88,6 +154,13 @@ impl Viewer {
         let conditions = render.scene.conditions(&theme);
         let sun = hike_sun(&bundle, render.look.time, &conditions).map_err(usage)?;
         let aim = render.frame.aim();
+        if let Some(motion) = &mut motion {
+            let held = render.look.time.is_some() || render.scene.holds_sun();
+            motion.sun = held.then_some(sun);
+            motion.conditions = conditions;
+            motion.aim = aim;
+            motion.pacing = theme.pacing;
+        }
         let text = render.overlay.text(&bundle, &theme.labels).map_err(usage)?;
         let built_in = render.overlay.built_in_text(&bundle, &theme.labels);
         let themed = built_in.as_ref().zip(render.theme.path());
@@ -102,31 +175,32 @@ impl Viewer {
             })
             .collect::<anyhow::Result<Vec<_>>>()
             .map_err(usage)?;
+        if let Some(motion) = &motion {
+            let said = render.data.times == TimesArg::None;
+            warn_untimed(motion, &bundle, theme.pacing, said);
+        }
         let dropped = fitted.iter().any(Fitted::credit_dropped);
         let caption = render.overlay.caption_credit(&bundle, dropped);
         let mesh = mesh_within(mesher.as_ref(), &bundle, self.gpu.max_buffer_size())
             .map_err(|error| failure("gpu", error))?;
-        Ok(StillsRead {
-            gpu: self.gpu.clone(),
-            renderer: self.renderer.clone(),
+        Ok(Plan {
+            theme,
             bundle,
             mesher,
             mesh,
+            look,
             aim,
             sun,
-            look,
-            scale: render.scale,
+            motion,
             names: shapes.iter().map(Shape::file_label).collect(),
             overlays: fitted.into_iter().map(|fit| fit.overlays).collect(),
-            warnings: Vec::new(),
             caption,
-            next: Cell::new(0),
-            busy: Cell::new(false),
+            render,
         })
     }
 
-    /// Refuses a still the GPU can't draw or the page can't hold, before
-    /// any work
+    /// Refuses an image the GPU can't draw or the page can't hold, before
+    /// any work. `scale` is the output's
     fn fits(
         &self,
         shapes: &[Shape],

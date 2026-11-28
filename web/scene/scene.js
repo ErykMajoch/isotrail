@@ -77,10 +77,11 @@ export class SceneWorker {
   // `lines` holds the line with every setting and `withConfig` the line that
   // reads them from the config file, each as `{ sh, powershell }`.
   // `windowsPowerShell` is false when Windows PowerShell 5.1 would change a
-  // word of the line. `input` names the GPX file
-  command(options, input) {
+  // word of the line. `input` names the GPX file, and `output` a file other
+  // than the usual PNG, such as `walk.gif`
+  command(options, input, output) {
     const json = typeof options === 'string' ? options : JSON.stringify(options);
-    return this.#ask(this.#next++, { type: 'command', options: json, input });
+    return this.#ask(this.#next++, { type: 'command', options: json, input, output });
   }
 
   // What the cache holds: `{ bytes, entries }`

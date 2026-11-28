@@ -70,7 +70,7 @@ Please don't add real recordings to the repository. Tests use synthetic routes o
    node web/test/scene.mjs chrome
    ```
 
-5. If you changed the renderer or how stills and clips are drawn, build the web app's renderer and run its check. It reads stills, finished PNG files and animation frames in the browser and compares them with the ones isotrail draws natively. On Windows the native ones are drawn through Direct3D 12, as the browser draws them. A few pixels may still differ, where the browser's shader compiler rounds differently.
+5. If you changed the renderer or how stills and clips are drawn, build the web app's renderer and run its check. It reads stills, finished PNG and GIF files and animation frames in the browser and compares them with the ones isotrail draws natively. On Windows the native ones are drawn through Direct3D 12, as the browser draws them. A few pixels may still differ, where the browser's shader compiler rounds differently. The GIFs come from a release build of isotrail, which the check builds first.
 
    ```bash
    sh web/build-app.sh
@@ -133,7 +133,7 @@ A second check works through the page as a visitor would. It drops GPX files on 
 node site/test/page.mjs chrome
 ```
 
-The page check also copies the page's command and saves its config file. It builds `isotrail`, then runs the command in `sh` and in PowerShell, and the tool with the config file. Each must write the PNG files the page saved. A shell that isn't installed is skipped with a line that says so. Add `--shots out/page` to save a screenshot of each state of the page.
+The page check also copies the page's command and saves its config file. It builds `isotrail`, then runs the command in `sh` and in PowerShell, and the tool with the config file. Each must write the PNG files the page saved. The same is done for GIFs with `sh` and the config file. A shell that isn't installed is skipped with a line that says so. Add `--shots out/page` to save a screenshot of each state of the page.
 
 The sample walks in `site/public/samples/` are made up. Each was traced along paths mapped on OpenStreetMap, with invented times. Each comes as a GPX file and a scene file built from it with the default options. After a change to the scene file format, build the scene files again:
 

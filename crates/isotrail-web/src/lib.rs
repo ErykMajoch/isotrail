@@ -3,6 +3,8 @@
 
 #[cfg(all(target_arch = "wasm32", feature = "export"))]
 mod export;
+#[cfg(all(target_arch = "wasm32", feature = "export"))]
+mod gifs;
 #[cfg(target_arch = "wasm32")]
 mod options;
 #[cfg(all(target_arch = "wasm32", feature = "export"))]
@@ -12,6 +14,8 @@ mod viewer;
 
 #[cfg(all(target_arch = "wasm32", feature = "export"))]
 pub use export::{ClipRead, StillRead};
+#[cfg(all(target_arch = "wasm32", feature = "export"))]
+pub use gifs::GifsRead;
 #[cfg(all(target_arch = "wasm32", feature = "export"))]
 pub use stills::StillsRead;
 #[cfg(target_arch = "wasm32")]

@@ -5,6 +5,7 @@ mod animate;
 mod compose;
 mod error;
 mod gif;
+mod gif_clip;
 mod mp4;
 mod png;
 mod still;
@@ -17,7 +18,8 @@ pub use animate::render_clip;
 pub use compose::finished_clip;
 pub use compose::{Caption, Still};
 pub use error::ExportError;
-pub use gif::{GifOptions, GifWriter, MAX_GIF_FPS, Plays, check_gif_look};
+pub use gif::{GifEstimate, GifOptions, GifWriter, MAX_GIF_FPS, Plays, check_gif_look};
+pub use gif_clip::GifClip;
 pub use mp4::{DEFAULT_CRF, MAX_CRF, MAX_MP4_FPS, Mp4Options, X264_PRESETS};
 #[cfg(not(target_arch = "wasm32"))]
 pub use mp4::{Ffmpeg, Mp4Writer};

@@ -3,15 +3,18 @@
 // element. The controls below it change the diorama as they change
 //
 // The browser checks read and drive the page through `window.__scenes`,
-// `window.__scene`, `window.__controls` and `window.__stills`. They may set
-// `window.__options`
+// `window.__scene`, `window.__controls`, `window.__stills` and
+// `window.__gifs`. They may set `window.__options`
 // to options added to every build, `window.__servers` to their own Overpass
 // servers, `window.__skip` to the names of built-in ones to leave out,
-// `window.__recycle` to the worker memory a build may leave behind and
-// `window.__maxPixels` to the most pixels a still may have
+// `window.__recycle` to the worker memory a build may leave behind,
+// `window.__maxPixels` to the most pixels a still may have, and
+// `window.__gifWarnBytes` and `window.__gifMaxBytes` to the GIF sizes that
+// ask first and that are refused
 
 import {
-  ADJUST, CAMERA, Control, FIRST, GROUPS, LEFT_OUT, OPTIONS, REBUILD, SHAPES, label, place, route, serverBoxes,
+  ADJUST, CAMERA, Control, FIRST, GIF_GROUPS, GROUPS, LEFT_OUT, OPTIONS, REBUILD, SHAPES, label, place, route,
+  serverBoxes,
 } from './controls.js';
 import { Settings } from './settings.js';
 
@@ -69,6 +72,14 @@ const MAX_PIXELS = 2 ** 25;
 const MAX_PIXELS_SMALL = 2 ** 23;
 // Options that only build or change the scene, which a still is drawn from
 const SCENE_ONLY = [...REBUILD, 'season', 'no-weather'];
+// Options that only make sense for a GIF
+const GIF_ONLY = [...OPTIONS.values()].filter((option) => GIF_GROUPS.includes(option.group)).map((option) => option.name);
+// A GIF estimated over this asks before it is made
+const GIF_WARN_BYTES = 20e6;
+// A small device refuses a GIF estimated over this
+const GIF_MAX_BYTES_SMALL = 100e6;
+// What the format switch is kept as, beside the options
+const FORMAT = 'format';
 
 let build;
 let last;
@@ -87,12 +98,17 @@ let previews = 0;
 let stillUrl;
 let adjusting = 0;
 let work = Promise.resolve();
+// `png` or `gif`, as the switch says
+let format = 'png';
+// The GIFs being made: `{ cancelled, done }`
+let making;
 // The last value of each list in AT_LEAST_ONE that had a box ticked
 const ticked = new Map();
 
 window.__scenes = scenes;
 window.__scene = { state: 'idle', events: [] };
 window.__stills = { previews: 0, saved: [] };
+window.__gifs = { saved: [] };
 
 // A message as a sentence, keeping the case of a file name that starts it
 function sentence(text, name) {
@@ -179,6 +195,7 @@ function makeControls() {
     const details = document.createElement('details');
     details.className = 'group';
     details.dataset.group = group;
+    details.hidden = GIF_GROUPS.includes(group);
     const summary = document.createElement('summary');
     summary.textContent = group;
     const body = Object.assign(document.createElement('div'), { className: 'group-body' });
@@ -196,6 +213,7 @@ function makeControls() {
 
 const NOTES = {
   'Text and overlays': 'The text shows on the still and its PNG. The live diorama has none.',
+  Animation: 'The play button shows the length, the hold, the camera turn and the pace. The GIF has the text as well.',
   Camera: 'Turn and zoom the diorama, or type the numbers here.',
   Data: 'Some of these build the scene again from the GPX file, as each one says. What this browser keeps is used again, so only new data is downloaded. A sample walk downloads its data the first time.',
 };
@@ -274,6 +292,8 @@ async function apply(name) {
     case 'still':
       if (name === 'size') setLive('aspect');
       break;
+    case 'clip':
+      break;
     default:
       setLive(name);
   }
@@ -281,15 +301,17 @@ async function apply(name) {
   await showChanges();
 }
 
-// The still and the command, after a change
+// The still, the GIF's settings and the command, after a change
 async function showChanges() {
   await preview();
+  await checkGifs();
   await showCommand();
 }
 
-// An attribute of <isotrail-hike>, removed at the default
+// An attribute of <isotrail-hike>, removed at the default. The animation's
+// attributes only apply while a GIF is chosen, as their group only shows then
 function setLive(name) {
-  const value = valueOf(name);
+  const value = format === 'gif' || !GIF_ONLY.includes(name) ? valueOf(name) : undefined;
   if (name === 'aspect') {
     const [width, height] = sizes()[0] ?? [];
     const shape = width ? `${width}:${height}` : shapes()[0];
@@ -335,13 +357,15 @@ function sizes() {
 }
 
 // The settings a still is drawn with, as `isotrail render` takes them. The
-// scene is already built and changed, so its options are left out. `first`
-// keeps only the first shape or size
+// scene is already built and changed, so its options are left out, and so
+// are the animation's unless a GIF is chosen. `first` keeps only the first
+// shape or size
 function stillOptions(first) {
   const options = {};
   for (const [name, control] of controls) {
     const value = control.value;
     if (value === undefined || SCENE_ONLY.includes(name) || name === 'aspect') continue;
+    if (format !== 'gif' && GIF_ONLY.includes(name)) continue;
     options[name] = value;
   }
   if (options.size) {
@@ -354,10 +378,14 @@ function stillOptions(first) {
   return options;
 }
 
+// A phone or a device with little memory
+function small() {
+  return matchMedia('(pointer: coarse)').matches || (navigator.deviceMemory ?? 8) <= 4;
+}
+
 function maxPixels() {
   if (window.__maxPixels) return window.__maxPixels;
-  const small = matchMedia('(pointer: coarse)').matches || (navigator.deviceMemory ?? 8) <= 4;
-  return small ? MAX_PIXELS_SMALL : MAX_PIXELS;
+  return small() ? MAX_PIXELS_SMALL : MAX_PIXELS;
 }
 
 // The stills for these settings, drawn by the diorama's own renderer
@@ -443,6 +471,7 @@ for (const input of document.querySelectorAll('input[name="showing"]')) {
 function nameDownload() {
   const count = sizes().length || shapes().length;
   $('download-png').textContent = count > 1 ? `Download the ${count} PNGs` : 'Download the PNG';
+  $('download-gif').textContent = count > 1 ? `Download the ${count} GIFs` : 'Download the GIF';
 }
 
 // Each still saved as a file, named as the tool names them
@@ -479,7 +508,11 @@ async function downloadStills() {
 }
 
 function saveFile(bytes, name, type = 'image/png') {
-  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  saveBlob(new Blob([bytes], { type }), name);
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
   const link = Object.assign(document.createElement('a'), { href: url, download: name, hidden: true });
   document.body.append(link);
   link.click();
@@ -489,6 +522,192 @@ function saveFile(bytes, name, type = 'image/png') {
 
 $('download-png').addEventListener('click', () => queue(downloadStills));
 $('caption-copy').addEventListener('click', () => copy($('caption-text'), 'The credit'));
+
+// --- GIFs
+
+// PNG stills or GIF animations, from the switch
+function showFormat(chosen) {
+  format = chosen;
+  for (const input of document.querySelectorAll('input[name="format"]')) input.checked = input.value === chosen;
+  for (const group of document.querySelectorAll('details.group')) {
+    if (GIF_GROUPS.includes(group.dataset.group)) group.hidden = chosen !== 'gif';
+  }
+  $('download-png').hidden = chosen === 'gif';
+  $('download-gif').hidden = chosen !== 'gif' || Boolean(making);
+  const word = chosen === 'gif' ? 'GIF' : 'PNG';
+  $('caption-hint').textContent = `The ${word} leaves out the data credit, so give it with your post.`;
+  $('command-what').textContent = `The same ${word} from`;
+  $('still-notes').setAttribute('aria-label', `Notes on the ${word}`);
+  for (const name of GIF_ONLY) if (route(name) === 'live') setLive(name);
+}
+
+for (const input of document.querySelectorAll('input[name="format"]')) {
+  input.addEventListener('change', () => {
+    if (!input.checked) return;
+    showFormat(input.value);
+    save();
+    stillProblem();
+    queue(showChanges);
+  });
+}
+
+// The GIFs for these settings, drawn by the diorama's own renderer
+async function gifs(options) {
+  await hike.ready;
+  window.__gifs.options = options;
+  return hike.gifs(JSON.stringify(options), paletteFile?.text, themeFile?.text, maxPixels());
+}
+
+// The tool's checks and warnings for a GIF, as soon as its settings change
+async function checkGifs() {
+  if (format !== 'gif' || !current || making) return;
+  try {
+    const job = await gifs(stillOptions(false));
+    said(job);
+    job.free();
+    stillProblem();
+  } catch (error) {
+    stillProblem(error);
+  }
+}
+
+// `640KB`, `4.2MB` or `38MB`
+function bytesText(bytes) {
+  if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))}KB`;
+  return bytes < 10e6 ? `${(bytes / 1e6).toFixed(1)}MB` : `${Math.round(bytes / 1e6)}MB`;
+}
+
+// Resolves in a later task: a message isn't slowed down in a hidden tab, as
+// a timer or an animation frame is
+function nextTask() {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = resolve;
+    channel.port2.postMessage(undefined);
+  });
+}
+
+// Whether to make GIFs of this size after all, as the visitor answers
+function confirmSize(bytes, count) {
+  const these = count > 1 ? `These ${count} GIFs will be about ${bytesText(bytes)} in all.` : `This GIF will be about ${bytesText(bytes)}.`;
+  $('gif-size-text').textContent = these;
+  $('gif-making').hidden = true;
+  $('gif-confirm').hidden = false;
+  $('gif-anyway').focus();
+  return new Promise((resolve) => {
+    const answer = (yes) => {
+      $('gif-confirm').hidden = true;
+      $('gif-making').hidden = !yes;
+      $('gif-anyway').onclick = null;
+      $('gif-stop').onclick = null;
+      making.answer = undefined;
+      resolve(yes);
+    };
+    making.answer = answer;
+    $('gif-anyway').onclick = () => answer(true);
+    $('gif-stop').onclick = () => answer(false);
+  });
+}
+
+function showMaking(text, share) {
+  $('gif-count').textContent = text;
+  if (share === undefined) $('gif-bar').removeAttribute('value');
+  else $('gif-bar').value = share;
+}
+
+// Each GIF made a frame at a time and saved as a file, named as the tool
+// names them. The page holds each file once, as it is written, and stays
+// usable meanwhile
+async function downloadGifs() {
+  if (making || !current) return;
+  let finished;
+  const state = { cancelled: false, done: new Promise((resolve) => { finished = resolve; }) };
+  making = state;
+  const started = performance.now();
+  window.__gifs = { saved: [], state: 'estimating' };
+  $('download-gif').hidden = true;
+  $('gif-making').hidden = false;
+  $('gif-cancel').focus();
+  stillProblem();
+  showMaking('Working out the size…');
+  announce('Working out the size of the GIF…');
+  const stem = current.meta.download.replace(/\.itb$/, '');
+  const saved = [];
+  let job;
+  try {
+    job = await gifs(stillOptions(false));
+    said(job);
+    const estimates = [...await job.estimate()];
+    const total = estimates.reduce((sum, bytes) => sum + bytes, 0);
+    window.__gifs.estimate = estimates;
+    const max = window.__gifMaxBytes ?? (small() ? GIF_MAX_BYTES_SMALL : Infinity);
+    if (total > max) {
+      throw Object.assign(new Error(`the GIF would be about ${bytesText(total)}, more than this device can hold, which is ${bytesText(max)}; try a shorter --duration, a lower --fps or --gif-scale 1`), { reason: 'memory' });
+    }
+    if (!state.cancelled && total > (window.__gifWarnBytes ?? GIF_WARN_BYTES)) {
+      window.__gifs.state = 'asking';
+      if (!(await confirmSize(total, estimates.length))) state.cancelled = true;
+    }
+    window.__gifs.state = 'making';
+    const several = job.names.length > 1;
+    const frames = job.frames;
+    const all = frames * job.names.length;
+    let parts = [];
+    while (!state.cancelled) {
+      const step = await job.next();
+      if (!step) break;
+      // Each part becomes a Blob at once, so the bytes are held once
+      if (step.bytes) parts.push(new Blob([step.bytes]));
+      const part = job.names[step.file];
+      const which = several ? ` of the ${part} GIF` : '';
+      showMaking(`Frame ${step.frame} of ${frames}${which}`, (step.file * frames + step.frame) / all);
+      window.__gifs.frame = step.file * frames + step.frame;
+      if (step.done) {
+        const name = several ? `${stem}-${part}.gif` : `${stem}.gif`;
+        const blob = new Blob(parts, { type: 'image/gif' });
+        parts = [];
+        saveBlob(blob, name);
+        saved.push({ name, bytes: blob.size });
+      }
+      await nextTask();
+    }
+    if (state.cancelled) {
+      parts = [];
+      window.__gifs.state = 'cancelled';
+      announce(state.why ? `${state.why}, so the GIF was stopped.` : 'The GIF was cancelled.');
+    } else {
+      window.__gifs.state = 'saved';
+      announce(saved.length > 1 ? `Saved ${saved.length} GIF files.` : `Saved ${saved[0].name}.`);
+    }
+  } catch (error) {
+    window.__gifs.state = 'failed';
+    stillProblem(error);
+    announce(sentence(error.message));
+  } finally {
+    job?.free();
+    window.__gifs.saved = saved;
+    window.__gifs.ms = performance.now() - started;
+    window.__gifs.cancelled = state.cancelled;
+    making = undefined;
+    $('gif-confirm').hidden = true;
+    $('gif-making').hidden = true;
+    $('download-gif').hidden = format !== 'gif';
+    finished();
+  }
+}
+
+// Stops the GIFs being made, and waits until their memory is freed
+async function stopGifs(why) {
+  const state = making;
+  if (!state) return;
+  state.cancelled = true;
+  state.why = why;
+  state.answer?.(false);
+  await state.done;
+}
+
+$('download-gif').addEventListener('click', () => downloadGifs());
+$('gif-cancel').addEventListener('click', () => stopGifs());
 
 // --- The way back to the command line
 
@@ -519,7 +738,8 @@ async function showCommand() {
   const input = gpxName();
   const problem = $('command-problem');
   try {
-    const made = await scenes.command(commandOptions(), input);
+    const stem = input.replace(/(.)\.[^.]*$/, '$1');
+    const made = await scenes.command(commandOptions(), input, format === 'gif' ? `${stem}.gif` : undefined);
     window.__command = { ...made, input };
     const chosen = shell();
     $('command').textContent = made.lines[chosen];
@@ -615,7 +835,7 @@ async function showAdjusted(fresh) {
   }
   if (ticket !== adjusting) return;
   hideError();
-  swap(bytes, fresh);
+  await swap(bytes, fresh);
   await showChanges();
 }
 
@@ -624,8 +844,9 @@ function same(a, b) {
 }
 
 // Shows these bytes, or the sample file as it ships when there are none
-function swap(bytes, fresh) {
+async function swap(bytes, fresh) {
   if (!fresh && current.src && same(bytes, current.bytes)) return;
+  await stopGifs('The scene changed');
   const old = shownUrl;
   shownUrl = bytes ? URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' })) : undefined;
   current.bytes = bytes;
@@ -926,6 +1147,7 @@ async function checkServers() {
 $('reset-all').addEventListener('click', () => queue(resetAll));
 
 async function resetAll() {
+  showFormat('png');
   for (const control of controls.values()) {
     control.value = undefined;
     control.say();
@@ -962,6 +1184,7 @@ function save() {
     if (value === undefined || NOT_KEPT.includes(name) || (name === 'palette' && value === PALETTE_FILE)) continue;
     options[name] = value;
   }
+  if (format === 'gif') options[FORMAT] = format;
   settings.save(options, unticked());
 }
 
@@ -971,6 +1194,8 @@ async function restore() {
   $('remember-set').hidden = !settings.store;
   const { options, skip } = settings.load();
   $('remember').checked = settings.remember;
+  const gif = options[FORMAT] === 'gif';
+  if (gif) showFormat('gif');
   let back = [];
   for (const [name, value] of Object.entries(options)) {
     const control = controls.get(name);
@@ -1003,6 +1228,7 @@ async function restore() {
   nameDownload();
   save();
   const names = [...controls.keys()].filter((name) => back.includes(name)).map(label);
+  if (gif) names.unshift('GIF animation');
   if (unticked().length) names.push('Map data servers');
   if (names.length) {
     $('kept-text').textContent = `This browser kept your settings from last time: ${list(names)}.`;
@@ -1024,7 +1250,10 @@ $('kept-reset').addEventListener('click', () => queue(resetAll));
 // --- The cache
 
 async function showCache() {
-  const { bytes, entries } = await scenes.cacheSize();
+  // A worker replaced meanwhile answers nothing, and the next build asks again
+  const size = await scenes.cacheSize().catch(() => undefined);
+  if (!size) return;
+  const { bytes, entries } = size;
   window.__scene.cache = { bytes, entries };
   $('cache').textContent = entries
     ? `This browser keeps ${(bytes / 1e6).toFixed(1)}MB of what the services answered, so a second build of the same hike downloads nothing.`
@@ -1058,6 +1287,13 @@ window.__controls = {
     return this.settled();
   },
   value: valueOf,
+  // Chooses PNG stills or GIF animations
+  format(chosen) {
+    const input = document.querySelector(`input[name="format"][value="${chosen}"]`);
+    input.checked = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return this.settled();
+  },
   // What this browser keeps, as stored
   kept: () => settings.kept(),
   // The message shown under a control, or under the servers
