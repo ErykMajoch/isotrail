@@ -205,7 +205,7 @@ impl ClipRead {
 
 /// Resolves in a later task, so the GPU's work can finish meanwhile. A
 /// message isn't slowed down in a hidden tab, as a timer is
-async fn next_task() {
+pub(crate) async fn next_task() {
     let promise = js_sys::Promise::new(&mut |resolve, _| match web_sys::MessageChannel::new() {
         Ok(channel) => {
             channel.port1().set_onmessage(Some(&resolve));

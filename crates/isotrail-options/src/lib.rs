@@ -10,9 +10,11 @@ pub mod encoding;
 mod files;
 pub mod frame;
 pub mod look;
+mod notes;
 pub mod overlay;
 pub mod scene;
 mod settings;
+pub mod sun;
 pub mod theme;
 mod words;
 
@@ -28,6 +30,7 @@ use isotrail_track::Units;
 pub use describe::{Kind, OptionInfo, Output, describe};
 #[cfg(not(target_arch = "wasm32"))]
 pub use files::{file_problem, io_words, read_named, read_text};
+pub use notes::heard_while;
 pub use settings::{
     NOT_SETTINGS, Settings, bad_value, clock_time, conflicting, flag, long_name, not_both,
     reason_alone, same_setting, setting, unknown,

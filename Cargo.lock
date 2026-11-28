@@ -1318,11 +1318,13 @@ dependencies = [
 name = "isotrail-web"
 version = "1.5.1"
 dependencies = [
+ "anyhow",
  "chrono",
  "console_error_panic_hook",
  "glam",
  "isotrail-bundle",
  "isotrail-export",
+ "isotrail-options",
  "isotrail-render",
  "js-sys",
  "wasm-bindgen",

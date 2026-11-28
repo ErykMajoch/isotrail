@@ -5,10 +5,14 @@
 mod export;
 #[cfg(target_arch = "wasm32")]
 mod options;
+#[cfg(all(target_arch = "wasm32", feature = "export"))]
+mod stills;
 #[cfg(target_arch = "wasm32")]
 mod viewer;
 
 #[cfg(all(target_arch = "wasm32", feature = "export"))]
 pub use export::{ClipRead, StillRead};
+#[cfg(all(target_arch = "wasm32", feature = "export"))]
+pub use stills::StillsRead;
 #[cfg(target_arch = "wasm32")]
 pub use viewer::Viewer;

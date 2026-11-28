@@ -8,17 +8,19 @@ import description from '../options.json';
 export const OPTIONS = new Map(description.map((option) => [option.name, option]));
 
 // The groups shown, in the usage guide's order
-export const GROUPS = ['Terrain and look', 'Scene, light and route', 'Camera', 'Data'];
+export const GROUPS = ['Image', 'Terrain and look', 'Scene, light and route', 'Camera', 'Data'];
 // Shown above the groups
 export const FIRST = ['aspect', 'palette', 'season', 'weather', 'time'];
-// Groups that come with stills, animations and their files
-export const LATER_GROUPS = ['Image', 'Text and overlays', 'Animation', 'Encoding'];
+// Groups that come with the text on stills, animations and their files
+export const LATER_GROUPS = ['Text and overlays', 'Animation', 'Encoding'];
 // Change a finished scene, with no download
 export const ADJUST = ['exaggeration', 'season', 'no-weather'];
 // Need the scene built again from the GPX file
 export const REBUILD = ['detail', 'no-map-data', 'padding', 'footprint', 'times', 'trim-start', 'trim-end'];
 // Set by turning and zooming the diorama
 export const CAMERA = ['turn', 'pitch', 'zoom'];
+// Change only the stills, which the live view doesn't draw
+export const STILL = ['scale', 'size', 'safe-area'];
 // Left out of the page, and why
 export const LEFT_OUT = {
   offline: 'a page has no cache folder to build from',
@@ -43,6 +45,7 @@ export const SHAPES = {
 
 const LABELS = {
   aspect: 'Shape',
+  'safe-area': 'Safe area',
   palette: 'Palette',
   season: 'Season',
   weather: 'Weather',
@@ -68,12 +71,15 @@ const LABELS = {
 };
 // Hints that say more than the help line does on a page
 const HINTS = {
-  aspect: "The diorama's shape, for a story, a post or a wide screen.",
+  aspect: 'For a story, a post or a wide screen. Each one ticked gives a PNG. The diorama shows the first.',
+  size: 'Sizes in pixels in place of the shapes, such as 1200x900 or 1200x900,600x450. Each one gives a PNG.',
 };
 // What a choice with no default shows
 const UNSET = { weather: 'As recorded' };
 // Examples in fields that start empty
-const EXAMPLES = { sun: '150,40', 'trim-start': '300m', 'trim-end': '1.5km' };
+const EXAMPLES = { sun: '150,40', 'trim-start': '300m', 'trim-end': '1.5km', size: '1200x900', 'safe-area': '5' };
+// The choice that shows a colour field
+const COLOUR = 'colour';
 // Number fields that take whole numbers
 const WHOLE = ['N', 'PX'];
 
@@ -91,10 +97,11 @@ export function place(option) {
   return 'group';
 }
 
-// How a change reaches the diorama: `camera`, `adjust`, `rebuild`, `file`
-// or `live` (an attribute of <isotrail-hike>)
+// How a change reaches the diorama: `camera`, `adjust`, `rebuild`, `file`,
+// `still` (the stills only) or `live` (an attribute of <isotrail-hike>)
 export function route(name) {
   if (CAMERA.includes(name)) return 'camera';
+  if (STILL.includes(name)) return 'still';
   if (ADJUST.includes(name)) return 'adjust';
   if (REBUILD.includes(name)) return 'rebuild';
   if (name === 'theme') return 'file';
@@ -161,6 +168,9 @@ export class Control {
       const name = element('label', { htmlFor: id }, [title, ' ', flag]);
       if (this.input.type === 'checkbox') {
         this.element.append(element('label', { className: 'switch' }, [this.input, ' ', title, ' ', flag]), hint, this.problem);
+      } else if (this.colour) {
+        this.colour.setAttribute('aria-label', `${label(option.name)}, the colour`);
+        this.element.append(name, element('span', { className: 'pair' }, [this.input, ' ', this.colour]), hint, this.problem);
       } else {
         this.element.append(name, this.input, hint, this.problem);
       }
@@ -168,15 +178,18 @@ export class Control {
     this.value = undefined;
   }
 
-  // switch, on-off, select, number, choices, colour, time, text or file
+  // switch, on-off, select, number, choices, colour, choice-colour, time,
+  // text or file
   #widget() {
     const { kind, choices = [], open } = this.option;
     if (this.name === 'theme') return 'file';
     if (this.name === 'route-colour') return 'colour';
+    if (this.name === 'background') return 'choice-colour';
     if (this.name === 'time') return 'time';
     if (kind === 'switch') return 'switch';
     if (kind === 'choice' && !open && choices.length === 2 && choices.includes('on') && choices.includes('off')) return 'on-off';
-    if (kind === 'choice' || this.name === 'aspect') return 'select';
+    if (kind === 'choice') return 'select';
+    if (kind === 'list' && open) return 'text';
     if (kind === 'list') return 'choices';
     if (kind === 'number') return 'number';
     return 'text';
@@ -202,6 +215,14 @@ export class Control {
       }
       case 'colour':
         return element('input', { type: 'color', id });
+      case 'choice-colour': {
+        const choices = [...(option.choices ?? []), COLOUR].map((choice) =>
+          element('option', { value: choice, textContent: choice === COLOUR ? 'A colour' : choice }));
+        const select = element('select', { id }, choices);
+        this.colour = element('input', { type: 'color', value: '#1e2a33' });
+        select.addEventListener('change', () => this.#showColour());
+        return select;
+      }
       case 'time':
         return element('input', { type: 'time', id });
       case 'file':
@@ -223,6 +244,7 @@ export class Control {
       const picked = this.inputs.filter(({ box }) => box.checked).map(({ box }) => box.value);
       value = picked.length ? picked.join(',') : 'none';
     } else if (kind === 'number') value = this.input.value === '' ? undefined : Number(this.input.value);
+    else if (kind === 'choice-colour') value = this.input.value === COLOUR ? this.colour.value : this.input.value;
     else if (kind === 'file') return undefined;
     else value = this.input.value.trim() || undefined;
     return value === this.default ? undefined : value;
@@ -237,7 +259,16 @@ export class Control {
       const picked = String(shown ?? '').split(',');
       for (const { box } of this.inputs) box.checked = picked.includes(box.value);
     } else if (kind === 'file') this.input.value = '';
-    else this.input.value = shown ?? '';
+    else if (kind === 'choice-colour') {
+      const colour = /^#[0-9a-f]{6}$/i.test(shown ?? '');
+      this.input.value = colour ? COLOUR : shown;
+      if (colour) this.colour.value = shown.toLowerCase();
+      this.#showColour();
+    } else this.input.value = shown ?? '';
+  }
+
+  #showColour() {
+    this.colour.hidden = this.input.value !== COLOUR;
   }
 
   // The tool's message under the control, or none

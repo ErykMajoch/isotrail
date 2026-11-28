@@ -70,7 +70,7 @@ Please don't add real recordings to the repository. Tests use synthetic routes o
    node web/test/scene.mjs chrome
    ```
 
-5. If you changed the renderer or how stills and clips are drawn, build the web app's renderer and run its check. It reads stills and animation frames in the browser and compares them with the ones isotrail draws natively. On Windows the native ones are drawn through Direct3D 12, as the browser draws them.
+5. If you changed the renderer or how stills and clips are drawn, build the web app's renderer and run its check. It reads stills, finished PNG files and animation frames in the browser and compares them with the ones isotrail draws natively. On Windows the native ones are drawn through Direct3D 12, as the browser draws them. A few pixels may still differ, where the browser's shader compiler rounds differently.
 
    ```bash
    sh web/build-app.sh
@@ -105,13 +105,13 @@ cd site
 npm ci
 ```
 
-Then build it from the repository's root. This builds the web runtime and the scene worker, then the pages, into `site/dist`:
+Then build it from the repository's root. This builds the web app's renderer and the scene worker, then the pages, into `site/dist`:
 
 ```bash
 sh site/build.sh
 ```
 
-The build copies the runtime into `site/public/runtime/`, in a folder named by a hash of its files. Browsers can then keep those files for a year. `site/public/_headers` sets that cache, the type of the `.wasm` files and the Content-Security-Policy. The policy only lets the page reach the elevation, map and weather services.
+The build copies the renderer and the embed script into `site/public/runtime/`, in a folder named by a hash of its files. The page draws its stills with that renderer. Browsers can then keep those files for a year. `site/public/_headers` sets that cache, the type of the `.wasm` files and the Content-Security-Policy. The policy only lets the page reach the elevation, map and weather services.
 
 The page's controls are made from the tool's own option definitions. The build writes them to `site/src/options.json` first, so a new option reaches the page with the next build. `site/src/scripts/controls.js` says where each option goes on the page. An option it doesn't place fails the page check:
 

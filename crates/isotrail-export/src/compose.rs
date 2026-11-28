@@ -6,8 +6,9 @@ use isotrail_render::{
 #[cfg(not(target_arch = "wasm32"))]
 use isotrail_render::{Gpu, Motion};
 
+use crate::{ExportError, upscale};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{ExportError, render_clip, render_still, upscale};
+use crate::{render_clip, render_still};
 
 /// A still: the scene, how it is seen and lit, and the text over it
 pub struct Still<'a> {
@@ -25,7 +26,7 @@ impl Still<'_> {
     /// overlays over it, and every pixel enlarged `scale` times
     #[cfg(not(target_arch = "wasm32"))]
     pub fn render(&self, gpu: &Gpu, scale: u32) -> Result<Frame, ExportError> {
-        let mut frame = render_still(
+        let frame = render_still(
             gpu,
             self.bundle,
             self.mesher,
@@ -34,8 +35,17 @@ impl Still<'_> {
             self.sun,
             self.look,
         )?;
+        self.finish(frame, scale)
+    }
+
+    /// The overlays drawn over `frame`, the diorama as drawn for this still,
+    /// and every pixel enlarged `scale` times
+    pub fn finish(&self, mut frame: Frame, scale: u32) -> Result<Frame, ExportError> {
         self.overlays
             .draw(&mut frame, self.look.palette.as_ref(), 1.0);
+        if scale == 1 {
+            return Ok(frame);
+        }
         upscale(&frame, scale)
     }
 }
