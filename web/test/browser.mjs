@@ -2,10 +2,10 @@
 // for the browser checks
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 export function browserPath(name) {
   if (process.env.ISOTRAIL_BROWSER) return process.env.ISOTRAIL_BROWSER;
@@ -35,6 +35,40 @@ export function browserPath(name) {
 }
 
 // A cold browser on a busy CI runner sometimes fails to start, so it gets three tries, and each failure prints its output
+// What isotrail needs to draw natively as the browser draws. Chrome and Edge
+// draw through Direct3D on Windows, where isotrail would pick Vulkan. With
+// --webgl the browser draws on SwiftShader, so isotrail does too, on the
+// SwiftShader Vulkan driver the browser ships where there is one. Lavapipe
+// and WARP differ from SwiftShader in about 0.5% of the pixels, the browser's
+// own driver in a few dozen. `driver` is that driver's file, or null
+export function nativeDrawing(name, webgl) {
+  if (webgl) {
+    const driver = swiftshaderDriver(name);
+    return {
+      driver,
+      env: {
+        ...process.env,
+        ISOTRAIL_GPU: 'software',
+        ...(driver && { VK_DRIVER_FILES: driver, VK_ICD_FILENAMES: driver, WGPU_BACKEND: 'vulkan' }),
+      },
+    };
+  }
+  return { driver: null, env: process.platform === 'win32' ? { ...process.env, WGPU_BACKEND: 'dx12' } : process.env };
+}
+
+// The SwiftShader Vulkan driver beside the browser: in its own folder on
+// Linux, and in its newest version folder on Windows
+function swiftshaderDriver(name) {
+  const home = dirname(realpathSync(browserPath(name)));
+  const versions = readdirSync(home, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^\d+(\.\d+)*$/.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  return [home, ...versions.map((version) => join(home, version))]
+    .map((folder) => join(folder, 'vk_swiftshader_icd.json'))
+    .find((file) => existsSync(file)) ?? null;
+}
+
 export async function launch(name, { webgl, viewport }, attempt = 1) {
   const profile = await mkdtemp(join(tmpdir(), 'isotrail-browser-'));
   const flags = [

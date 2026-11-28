@@ -10,14 +10,16 @@
 // recordings in fixtures/ by a local server. --shots saves a screenshot of
 // each state of the page. Exits with 1 if any check fails
 
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { connect, launch, quit, sleepFor } from '../../web/test/browser.mjs';
+import { connect, launch, nativeDrawing, quit, sleepFor } from '../../web/test/browser.mjs';
+import { decodePng } from '../../web/test/png.mjs';
 import { SERVICE, closedPort, serve } from '../../web/test/services.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -271,7 +273,33 @@ const TRIES = {
   size: { value: '640x480' },
   'safe-area': { value: '20', still: true },
   background: { value: '#ff0000' },
+  overlay: { value: 'title,date', still: true },
+  'no-attribution': { value: true, still: true },
+  panel: { value: 'none', still: true },
+  title: { value: 'Grań & Co', still: true },
+  'title-size': { value: 'small', still: true },
+  subtitle: { value: 'Łódź', still: true },
+  date: { value: 'Midsummer', still: true },
+  'date-format': { value: 'iso', still: true },
+  stats: { value: 'gain,pace', still: true },
+  units: { value: 'imperial', still: true },
+  layout: { value: 'stacked', still: true },
+  'credit-extra': { value: 'example.com', still: true },
 };
+// A theme in Polish, as the configuration guide has it
+const POLISH = `[labels]
+distance = "dystans"
+gain = "podejścia"
+time = "czas"
+high-point = "wysokość"
+decimal = ","
+hours = "{h} godz. {mm} min"
+minutes = "{m} min"
+date-long = "{weekday}, {day} {month} {year}"
+months = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]
+months-short = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"]
+weekdays = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
+`;
 const REBUILDS = ['detail', 'no-map-data', 'padding', 'footprint', 'times', 'trim-start', 'trim-end'];
 
 async function key(key, code = key, keyCode = 0, text) {
@@ -655,6 +683,143 @@ try {
   await showing('live');
   check('still: the switch gives the live view back', (await picture()) === firstPicture);
 
+  // The way back to the command line: the command for each shell and the
+  // config file, run with the tool, write the page's PNG files. Detail is
+  // set by its control here, so the command carries it
+  await reducedMotion(true);
+  await open(SERVERS);
+  await set('detail', 32);
+  const named = join(temp, "Tom's walk.gpx");
+  await writeFile(named, gpx);
+  await drop([named]);
+  await settled();
+  await ready();
+  const polish = join(temp, 'polski.toml');
+  await writeFile(polish, POLISH);
+  await choose('#palette-input', good.palette);
+  await choose('#option-theme', polish);
+  for (const [name, value] of [
+    ['aspect', 'story,wide'], ['title', 'Grań Rysów! Tom\'s $5 walk'], ['subtitle', 'Łódź'], ['stats', 'distance,gain,time,pace'],
+    ['units', 'imperial'], ['panel', 'none'], ['layout', 'column'], ['credit-extra', 'example.com'], ['date-format', 'long'],
+    ['turn', 30], ['paths', 'off'],
+  ]) await set(name, value);
+  await cdp.evaluate("document.getElementById('command-set').open = true");
+  await cdp.evaluate('new Promise((resolve) => setTimeout(resolve, 100)).then(() => window.__controls.settled())');
+  const command = await cdp.evaluate('window.__command');
+  const pngs = ["Tom's walk-story.png", "Tom's walk-wide.png"];
+  const page = await saves(pngs);
+  check('command: the PNGs are saved', page.files.every(Boolean), JSON.stringify(page.stills.saved));
+  check('command: shown for this browser\'s shell, with the files to put beside it',
+    (await cdp.evaluate("document.getElementById('command').textContent")) === command.lines?.[process.platform === 'win32' ? 'powershell' : 'sh'] &&
+    (await cdp.evaluate("document.getElementById('command-files').textContent")) === "Run it in the folder that holds Tom's walk.gpx, lospec.hex and polski.toml.",
+    JSON.stringify(command));
+  await rm(join(downloads, 'config.toml'), { force: true });
+  await cdp.evaluate("document.getElementById('config-save').click()");
+  const config = await downloaded('config.toml');
+  check('command: the config file is saved as config.toml', config?.toString() === command.config, config?.toString());
+  console.log(`     sh: ${command.lines?.sh}\n     PowerShell: ${command.lines?.powershell}`);
+
+  // The tool, on PATH as its install guide says, asks the same local services
+  const toolBuilt = spawnSync('cargo', ['build', '--quiet', '-p', 'isotrail-cli'], { cwd: ROOT, stdio: 'inherit' });
+  check('command: the tool builds', toolBuilt.status === 0);
+  // In a folder of its own, so no other file or install on PATH is run
+  const toolFile = process.platform === 'win32' ? 'isotrail.exe' : 'isotrail';
+  const bin = join(temp, 'bin');
+  await mkdir(bin, { recursive: true });
+  await copyFile(join(ROOT, 'target', 'debug', toolFile), join(bin, toolFile));
+  const isotrail = join(bin, toolFile);
+  const { env: drawing } = nativeDrawing(BROWSER, WEBGL);
+  const toolEnv = {
+    ...drawing,
+    PATH: `${bin}${delimiter}${drawing.PATH ?? drawing.Path ?? ''}`,
+    ISOTRAIL_TERRAIN_URL: SERVERS['terrain-url'],
+    ISOTRAIL_OVERPASS_URL: SERVERS['overpass-url'],
+    ISOTRAIL_WEATHER_URL: SERVERS['weather-url'],
+    ISOTRAIL_CACHE_DIR: join(temp, 'tool-cache'),
+    ISOTRAIL_CONFIG: '',
+  };
+  delete toolEnv.Path;
+  const allowed = WEBGL ? 0.005 : 0.0001;
+  const sameAsPage = async (folder, label) => {
+    for (const [at, name] of pngs.entries()) {
+      const wrote = await readFile(join(folder, name)).catch(() => undefined);
+      if (!wrote || !page.files[at]) {
+        check(`${label}: writes ${name}`, false, wrote ? 'the page saved none' : 'not written');
+        continue;
+      }
+      const ours = decodePng(page.files[at]);
+      const theirs = decodePng(wrote);
+      let pixels = 0;
+      for (let i = 0; i < ours.rgba.length; i += 4) {
+        if (ours.rgba.readUInt32LE(i) !== theirs.rgba.readUInt32LE(i)) pixels++;
+      }
+      const total = ours.rgba.length / 4;
+      if (pixels) console.log(`     ${pixels} of ${total} pixels differ`);
+      check(`${label}: writes the page's ${name}`, ours.rgba.length === theirs.rgba.length && pixels <= allowed * total,
+        `${pixels} of ${total} pixels differ`);
+    }
+  };
+  const folderFor = async (name, extra = {}) => {
+    const folder = join(temp, name);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "Tom's walk.gpx"), gpx);
+    await copyFile(good.palette, join(folder, 'lospec.hex'));
+    await copyFile(polish, join(folder, 'polski.toml'));
+    for (const [file, text] of Object.entries(extra)) await writeFile(join(folder, file), text);
+    return folder;
+  };
+  // Run while this process serves the tool's requests
+  const run = async (label, program, args, cwd) => {
+    const child = spawn(program, args, { cwd, env: toolEnv, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    const ran = await new Promise((resolve) => {
+      child.on('error', (error) => resolve({ error }));
+      child.on('exit', (status) => resolve({ status }));
+    });
+    if (ran.error?.code === 'ENOENT') {
+      console.log(`     ${label}: ${program} isn't here, so it isn't tried`);
+      return false;
+    }
+    check(`${label}: the tool runs`, ran.status === 0, `${ran.status ?? ran.error}: ${stderr}`);
+    return ran.status === 0;
+  };
+  const shFolder = await folderFor('in-sh', { 'run.sh': `${command.lines?.sh}\n` });
+  if (await run('sh', 'sh', ['run.sh'], shFolder)) await sameAsPage(shFolder, 'the sh command');
+  // Windows PowerShell 5.1 reads a script without a byte order mark as the
+  // system's code page
+  const script = { 'run.ps1': `﻿${command.lines?.powershell}\r\nexit $LASTEXITCODE\r\n` };
+  for (const program of process.platform === 'win32' ? ['powershell', 'pwsh'] : ['pwsh']) {
+    const folder = await folderFor(`in-${program}`, script);
+    if (await run(program, program, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'run.ps1'], folder)) {
+      await sameAsPage(folder, `the PowerShell command in ${program}`);
+    }
+  }
+  const configFolder = await folderFor('with-config', { 'config.toml': command.config ?? '' });
+  if (await run('config', isotrail, ['render', "Tom's walk.gpx", '--config', 'config.toml'], configFolder)) {
+    await sameAsPage(configFolder, 'the config file');
+  }
+  check('command: the line for the config file names it', command.withConfig?.sh === "isotrail render 'Tom'\\''s walk.gpx' --config config.toml" &&
+    command.withConfig?.powershell === "isotrail render 'Tom''s walk.gpx' --config config.toml", JSON.stringify(command.withConfig));
+
+  // A word that Windows PowerShell 5.1 would change gets a note there
+  await set('title', 'The "Edge"');
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector('input[name="shell"][value="powershell"]');
+    input.checked = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await cdp.evaluate('window.__controls.settled()');
+  check('command: a double quote gets the note for Windows PowerShell',
+    (await cdp.evaluate("window.__command.windowsPowerShell === false && !document.getElementById('command-note').hidden")));
+  await set('stats', 'none');
+  check('command: unticking every stat is refused at the control',
+    (await cdp.evaluate("window.__controls.problem('stats')")).startsWith('Tick at least one stat') &&
+    (await cdp.evaluate("window.__controls.value('stats')")) === 'distance,gain,time,pace',
+    await cdp.evaluate("window.__controls.problem('stats')"));
+  await cdp.evaluate('window.__controls.reset()');
+  await reducedMotion(false);
+
   // A sample changed without a download, and servers left out
   const { 'overpass-url': _ours, ...builtIn } = OPTIONS;
   await open(builtIn);
@@ -683,27 +848,34 @@ try {
   // The settings this browser keeps
   await reducedMotion(true);
   await open();
-  for (const [name, value] of [['aspect', 'square'], ['season', 'winter'], ['paths', 'off'], ['trim-start', '300m'], ['turn', 90]]) await set(name, value);
+  const setting = [
+    ['aspect', 'square'], ['season', 'winter'], ['paths', 'off'], ['trim-start', '300m'], ['turn', 90],
+    ['title', 'Ridge'], ['subtitle', 'East side'], ['date', 'Midsummer'], ['credit-extra', 'example.com'],
+  ];
+  for (const [name, value] of setting) await set(name, value);
   await untick('vk-maps');
   const kept = await cdp.evaluate('window.__controls.kept()');
-  check('kept: the settings set, without the camera', JSON.stringify(kept) === JSON.stringify({
-    version: 1, remember: true, options: { aspect: 'square', season: 'winter', paths: 'off', 'trim-start': '300m' }, skip: ['vk-maps'],
+  check('kept: the settings set, without the camera or the hike\'s own words',JSON.stringify(kept) === JSON.stringify({
+    version: 1,
+    remember: true,
+    options: { aspect: 'square', season: 'winter', paths: 'off', 'credit-extra': 'example.com', 'trim-start': '300m' },
+    skip: ['vk-maps'],
   }), JSON.stringify(kept));
   await open(OPTIONS, { keep: true });
   const back = await cdp.evaluate(`(() => {
     const value = window.__controls.value;
     return {
-      values: ['aspect', 'season', 'paths', 'trim-start', 'turn'].map(value),
+      values: ['aspect', 'season', 'paths', 'trim-start', 'turn', 'title', 'subtitle', 'date', 'credit-extra'].map(value),
       shape: getComputedStyle(document.getElementById('frame')).getPropertyValue('--shape').trim(),
       attribute: document.getElementById('hike').getAttribute('aspect'),
       box: document.querySelector('[data-server="vk-maps"]').checked,
       notice: document.getElementById('kept').hidden ? null : document.getElementById('kept-text').textContent,
     };
   })()`);
-  check('kept: they come back after a reload', JSON.stringify(back.values) === JSON.stringify(['square', 'winter', 'off', '300m', null]) &&
+  check('kept: they come back after a reload', JSON.stringify(back.values) === JSON.stringify(['square', 'winter', 'off', '300m', null, null, null, null, 'example.com']) &&
     back.shape === '1 / 1' && back.attribute === 'square' && back.box === false, JSON.stringify(back));
   check('kept: the first screen names them',
-    back.notice === 'This browser kept your settings from last time: Shape, Season, Paths, Trim the start and Map data servers.', back.notice);
+    back.notice === 'This browser kept your settings from last time: Shape, Season, Paths, Your own credit line, Trim the start and Map data servers.', back.notice);
   await cdp.evaluate("document.getElementById('remember').click()");
   const off = JSON.stringify({ version: 1, remember: false });
   check('kept: turning remembering off keeps only that', JSON.stringify(await cdp.evaluate('window.__controls.kept()')) === off,

@@ -13,5 +13,7 @@ pub use build::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use builder::{SceneBuilder, Wanted, load_timezones, offline};
-pub use page::{adjust, check_palette, check_theme, read_options};
+pub use page::{
+    CONFIG_FILE, Command, Lines, adjust, check_palette, check_theme, command, read_options,
+};
 pub use servers::{SERVER_NAMES, VK_MAPS_URL, map_data_servers, server_name};

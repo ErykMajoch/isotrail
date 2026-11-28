@@ -8,19 +8,24 @@ import description from '../options.json';
 export const OPTIONS = new Map(description.map((option) => [option.name, option]));
 
 // The groups shown, in the usage guide's order
-export const GROUPS = ['Image', 'Terrain and look', 'Scene, light and route', 'Camera', 'Data'];
+export const GROUPS = ['Image', 'Terrain and look', 'Scene, light and route', 'Text and overlays', 'Camera', 'Data'];
 // Shown above the groups
 export const FIRST = ['aspect', 'palette', 'season', 'weather', 'time'];
-// Groups that come with the text on stills, animations and their files
-export const LATER_GROUPS = ['Text and overlays', 'Animation', 'Encoding'];
+// Groups that come with animations and their files
+export const LATER_GROUPS = ['Animation', 'Encoding'];
 // Change a finished scene, with no download
 export const ADJUST = ['exaggeration', 'season', 'no-weather'];
 // Need the scene built again from the GPX file
 export const REBUILD = ['detail', 'no-map-data', 'padding', 'footprint', 'times', 'trim-start', 'trim-end'];
 // Set by turning and zooming the diorama
 export const CAMERA = ['turn', 'pitch', 'zoom'];
-// Change only the stills, which the live view doesn't draw
-export const STILL = ['scale', 'size', 'safe-area'];
+// Text on the stills, which the live view doesn't draw. The extra credit
+// line shows live too
+export const TEXT = [
+  'overlay', 'no-attribution', 'panel', 'title', 'title-size', 'subtitle', 'date', 'date-format', 'stats', 'units', 'layout',
+];
+// Change only the stills
+export const STILL = ['scale', 'size', 'safe-area', ...TEXT];
 // Left out of the page, and why
 export const LEFT_OUT = {
   offline: 'a page has no cache folder to build from',
@@ -68,16 +73,28 @@ const LABELS = {
   'no-weather': 'Leave out the weather',
   'trim-start': 'Trim the start',
   'trim-end': 'Trim the end',
+  overlay: 'Text on the image',
+  'no-attribution': 'Leave out the data credit',
+  panel: 'Panels',
+  'title-size': 'Title size',
+  'date-format': 'Date format',
+  'credit-extra': 'Your own credit line',
 };
 // Hints that say more than the help line does on a page
 const HINTS = {
   aspect: 'For a story, a post or a wide screen. Each one ticked gives a PNG. The diorama shows the first.',
   size: 'Sizes in pixels in place of the shapes, such as 1200x900 or 1200x900,600x450. Each one gives a PNG.',
+  title: "Leave it empty for the hike's name.",
+  subtitle: 'A line under the title. Type none to keep a long title in one piece.',
+  date: "Leave it empty for the hike's date.",
+  stats: 'The stats to show, in the order of the boxes. Time is the moving time.',
 };
 // What a choice with no default shows
 const UNSET = { weather: 'As recorded' };
 // Examples in fields that start empty
-const EXAMPLES = { sun: '150,40', 'trim-start': '300m', 'trim-end': '1.5km', size: '1200x900', 'safe-area': '5' };
+const EXAMPLES = {
+  sun: '150,40', 'trim-start': '300m', 'trim-end': '1.5km', size: '1200x900', 'safe-area': '5', 'credit-extra': 'example.com',
+};
 // The choice that shows a colour field
 const COLOUR = 'colour';
 // Number fields that take whole numbers
@@ -172,7 +189,7 @@ export class Control {
         this.colour.setAttribute('aria-label', `${label(option.name)}, the colour`);
         this.element.append(name, element('span', { className: 'pair' }, [this.input, ' ', this.colour]), hint, this.problem);
       } else {
-        this.element.append(name, this.input, hint, this.problem);
+        this.element.append(name, this.input, ...(this.words ? [this.words] : []), hint, this.problem);
       }
     }
     this.value = undefined;
@@ -188,6 +205,7 @@ export class Control {
     if (this.name === 'time') return 'time';
     if (kind === 'switch') return 'switch';
     if (kind === 'choice' && !open && choices.length === 2 && choices.includes('on') && choices.includes('off')) return 'on-off';
+    if (kind === 'choice' && open) return 'text';
     if (kind === 'choice') return 'select';
     if (kind === 'list' && open) return 'text';
     if (kind === 'list') return 'choices';
@@ -230,6 +248,12 @@ export class Control {
       default: {
         const input = element('input', { type: 'text', id, spellcheck: false, autocomplete: 'off' });
         input.placeholder = option.default ?? EXAMPLES[this.name] ?? '';
+        // An open choice offers its words
+        if (option.kind === 'choice' && option.choices?.length) {
+          const list = element('datalist', { id: `${id}-words` }, option.choices.map((choice) => element('option', { value: choice })));
+          input.setAttribute('list', list.id);
+          this.words = list;
+        }
         return input;
       }
     }
