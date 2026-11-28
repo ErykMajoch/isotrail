@@ -372,6 +372,45 @@ html:has(.workspace.shown) {
   margin-left: 0.25rem;
 }
 
+.command {
+  margin: 0.75rem 0;
+}
+
+.command summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.command .shell {
+  border: 0;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+
+.command .shell legend {
+  padding: 0;
+}
+
+.command .shell label {
+  display: inline-block;
+  margin-right: 1rem;
+}
+
+.command pre {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.command .actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .control .pair {
   display: flex;
   align-items: center;

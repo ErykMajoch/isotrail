@@ -245,23 +245,44 @@ impl Settings {
     }
 
     /// An `isotrail render` line for `input` with these settings, leaving
-    /// out those at their defaults
-    pub fn command_line(&self, input: &str) -> String {
-        let mut words = vec!["isotrail".to_owned(), "render".to_owned(), quoted(input)];
+    /// out those at their defaults, quoted for `shell`
+    pub fn command_line(&self, input: &str, shell: Shell) -> String {
+        let words: Vec<String> = self
+            .words(input)
+            .iter()
+            .map(|word| shell.quoted(word))
+            .collect();
+        words.join(" ")
+    }
+
+    /// Whether Windows PowerShell 5.1 passes every word of the PowerShell
+    /// line as written. It drops double quotes inside a word and empty words,
+    /// and a word with a space that ends in a backslash swallows the next one.
+    /// PowerShell 7 passes them all
+    pub fn passes_in_windows_powershell(&self, input: &str) -> bool {
+        self.words(input).iter().all(|word| {
+            let spaced = word.contains(char::is_whitespace);
+            !word.is_empty() && !word.contains('"') && !(spaced && word.ends_with('\\'))
+        })
+    }
+
+    /// The line's words before quoting
+    fn words(&self, input: &str) -> Vec<String> {
+        let mut words = vec!["isotrail".to_owned(), "render".to_owned(), input.to_owned()];
         for (_, _, flag) in self.differing() {
             match flag.split_once('=') {
                 None => words.push(flag),
                 // A value starting with - would read as another option
-                Some((name, value)) if value.starts_with('-') && value.parse::<f64>().is_err() => {
-                    words.push(format!("{name}={}", quoted(value)));
+                Some((_, value)) if value.starts_with('-') && value.parse::<f64>().is_err() => {
+                    words.push(flag);
                 }
                 Some((name, value)) => {
                     words.push(name.to_owned());
-                    words.push(quoted(value));
+                    words.push(value.to_owned());
                 }
             }
         }
-        words.join(" ")
+        words
     }
 
     /// A config file with these settings in its `[render]` table, leaving
@@ -297,18 +318,33 @@ fn from_json(value: serde_json::Value) -> Value {
     }
 }
 
-/// A word for a shell, in single quotes when it holds anything a shell
-/// would read differently
-fn quoted(word: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.,/:%+=@#".contains(c);
-    if !word.is_empty()
-        && !word.starts_with('#')
-        && !word.starts_with('~')
-        && word.chars().all(plain)
-    {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
+/// The shell a command line is written for
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    /// sh, bash, zsh and the like
+    Sh,
+    PowerShell,
+}
+
+impl Shell {
+    /// A word in single quotes when it holds anything this shell would read
+    /// differently
+    pub fn quoted(self, word: &str) -> String {
+        let (plain, first): (&str, &[char]) = match self {
+            Shell::Sh => ("-_.,/:%+=@#", &['#', '~']),
+            // @ splats, # starts a comment and , makes a list at the start
+            Shell::PowerShell => ("-_.,/:%+=", &['@', '#', '~', ',']),
+        };
+        let bare = !word.is_empty()
+            && !word.starts_with(first)
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || plain.contains(c));
+        match self {
+            _ if bare => word.to_owned(),
+            Shell::Sh => format!("'{}'", word.replace('\'', r"'\''")),
+            Shell::PowerShell => format!("'{}'", word.replace('\'', "''")),
+        }
     }
 }
 
@@ -337,8 +373,51 @@ mod tests {
         settled(&RenderOptions::from_arg_matches(&matches).unwrap())
     }
 
-    /// The words of a line as a POSIX shell splits it, for the quoting this
-    /// module writes
+    /// The words of a line as `shell` splits it, for the quoting this module
+    /// writes
+    fn words_in(shell: Shell, line: &str) -> Vec<String> {
+        match shell {
+            Shell::Sh => shell_words(line),
+            Shell::PowerShell => powershell_words(line),
+        }
+    }
+
+    /// PowerShell's split: a quote inside single quotes is written twice
+    fn powershell_words(line: &str) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut word = String::new();
+        let mut started = false;
+        let mut quoted = false;
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\'' if quoted && chars.peek() == Some(&'\'') => {
+                    chars.next();
+                    word.push('\'');
+                }
+                '\'' => {
+                    quoted = !quoted;
+                    started = true;
+                }
+                ' ' if !quoted => {
+                    if started {
+                        words.push(std::mem::take(&mut word));
+                        started = false;
+                    }
+                }
+                c => {
+                    word.push(c);
+                    started = true;
+                }
+            }
+        }
+        if started {
+            words.push(word);
+        }
+        words
+    }
+
+    /// The words of a line as a POSIX shell splits it
     fn shell_words(line: &str) -> Vec<String> {
         let mut words = Vec::new();
         let mut word = String::new();
@@ -469,23 +548,41 @@ mod tests {
     #[test]
     fn the_command_line_reads_back_as_the_same_settings() {
         let settings = from_json(MANY);
-        let line = settings.command_line("My hike's walk.gpx");
-        let words = shell_words(&line);
-        assert_eq!(words[..3], ["isotrail", "render", "My hike's walk.gpx"]);
-        let flags: Vec<&str> = words[3..].iter().map(String::as_str).collect();
-        assert_eq!(flagged(&flags), settled(&settings.options().unwrap()));
-        for part in [
-            r"'My hike'\''s walk.gpx'",
-            "--palette aap-64",
-            "--turn -30",
-            "--route-colour '#ff0000'",
-            "--title 'Ridge walk'",
-            "--subtitle=-high",
-            "--terrain-url 'https://tiles.example/{z}/{x}/{y}.png'",
-            "--no-attribution",
-        ] {
-            assert!(line.contains(part), "{part} in {line}");
+        for shell in [Shell::Sh, Shell::PowerShell] {
+            let line = settings.command_line("My hike's walk.gpx", shell);
+            let words = words_in(shell, &line);
+            assert_eq!(words[..3], ["isotrail", "render", "My hike's walk.gpx"]);
+            let flags: Vec<&str> = words[3..].iter().map(String::as_str).collect();
+            assert_eq!(flagged(&flags), settled(&settings.options().unwrap()));
+            for part in [
+                "--palette aap-64",
+                "--turn -30",
+                "--route-colour '#ff0000'",
+                "--title 'Ridge walk'",
+                "--subtitle=-high",
+                "--sun 200,-5",
+                "--terrain-url 'https://tiles.example/{z}/{x}/{y}.png'",
+                "--no-attribution",
+            ] {
+                assert!(line.contains(part), "{part} in {line}");
+            }
         }
+        let sh = settings.command_line("My hike's walk.gpx", Shell::Sh);
+        assert!(sh.contains(r"'My hike'\''s walk.gpx'"), "{sh}");
+        let powershell = settings.command_line("My hike's walk.gpx", Shell::PowerShell);
+        assert!(powershell.contains("'My hike''s walk.gpx'"), "{powershell}");
+        assert!(settings.passes_in_windows_powershell("My hike's walk.gpx"));
+    }
+
+    #[test]
+    fn words_windows_powershell_would_change_are_found() {
+        let quoted = from_json(r#"{"title": "The \"Edge\""}"#);
+        assert!(!quoted.passes_in_windows_powershell("walk.gpx"));
+        let ending = from_json(r#"{"credit-extra": "a b\\"}"#);
+        assert!(!ending.passes_in_windows_powershell("walk.gpx"));
+        let plain = from_json(r#"{"title": "Tom's walk! $5 \\ ł"}"#);
+        assert!(plain.passes_in_windows_powershell("walk.gpx"));
+        assert!(!plain.passes_in_windows_powershell(""));
     }
 
     #[test]
@@ -511,10 +608,12 @@ mod tests {
         let settings = from_json(
             r#"{"palette": "apollo", "season": "auto", "offline": false, "scale": 3, "aspect": "story"}"#,
         );
-        assert_eq!(
-            settings.command_line("hike.gpx"),
-            "isotrail render hike.gpx"
-        );
+        for shell in [Shell::Sh, Shell::PowerShell] {
+            assert_eq!(
+                settings.command_line("hike.gpx", shell),
+                "isotrail render hike.gpx"
+            );
+        }
         assert_eq!(settings.config_toml(), "[render]\n");
         assert_eq!(
             settled(&settings.options().unwrap()),
@@ -524,20 +623,29 @@ mod tests {
 
     #[test]
     fn words_a_shell_would_change_are_quoted() {
-        for (word, quoted_word) in [
-            ("hike.gpx", "hike.gpx"),
-            ("1.5km", "1.5km"),
-            ("story,wide", "story,wide"),
-            ("", "''"),
-            ("#ff0000", "'#ff0000'"),
-            ("~/hikes", "'~/hikes'"),
-            ("a b", "'a b'"),
-            ("it's", r"'it'\''s'"),
-            ("$HOME", "'$HOME'"),
-            ("{z}", "'{z}'"),
+        for (word, sh, powershell) in [
+            ("hike.gpx", "hike.gpx", "hike.gpx"),
+            ("1.5km", "1.5km", "1.5km"),
+            ("story,wide", "story,wide", "story,wide"),
+            ("200,-5", "200,-5", "200,-5"),
+            ("-30", "-30", "-30"),
+            ("", "''", "''"),
+            ("#ff0000", "'#ff0000'", "'#ff0000'"),
+            ("~/hikes", "'~/hikes'", "'~/hikes'"),
+            ("@home", "@home", "'@home'"),
+            (",a", ",a", "',a'"),
+            ("a b", "'a b'", "'a b'"),
+            ("it's", r"'it'\''s'", "'it''s'"),
+            ("$HOME", "'$HOME'", "'$HOME'"),
+            ("{z}", "'{z}'", "'{z}'"),
+            ("a;b", "'a;b'", "'a;b'"),
+            ("Łódź", "'Łódź'", "'Łódź'"),
+            ("`n", "'`n'", "'`n'"),
         ] {
-            assert_eq!(quoted(word), quoted_word, "{word}");
-            assert_eq!(shell_words(&quoted(word)), [word], "{word}");
+            for (shell, quoted) in [(Shell::Sh, sh), (Shell::PowerShell, powershell)] {
+                assert_eq!(shell.quoted(word), quoted, "{word} for {shell:?}");
+                assert_eq!(words_in(shell, quoted), [word], "{word} for {shell:?}");
+            }
         }
     }
 }

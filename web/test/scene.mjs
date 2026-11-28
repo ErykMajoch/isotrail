@@ -33,7 +33,9 @@ const BROWSER = args.find((arg, i) => !arg.startsWith('--') && (siteAt < 0 || i 
 const TIMEOUT_MS = 60000;
 const VIEWPORT = { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false };
 
-for (const [file, build] of [['pkg/isotrail_web_bg.wasm', 'build.sh'], ['scene/pkg/isotrail_scene_bg.wasm', 'build-scene.sh']]) {
+// A site serves its own copy of the renderer
+const NEEDED = [...(SITE ? [] : [['pkg/isotrail_web_bg.wasm', 'build.sh']]), ['scene/pkg/isotrail_scene_bg.wasm', 'build-scene.sh']];
+for (const [file, build] of NEEDED) {
   if (!existsSync(join(WEB, file))) {
     console.error(`web/${file} is missing: build it first with sh web/${build}`);
     process.exit(1);

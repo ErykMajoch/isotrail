@@ -133,7 +133,7 @@ A second check works through the page as a visitor would. It drops GPX files on 
 node site/test/page.mjs chrome
 ```
 
-Add `--shots out/page` to save a screenshot of each state of the page.
+The page check also copies the page's command and saves its config file. It builds `isotrail`, then runs the command in `sh` and in PowerShell, and the tool with the config file. Each must write the PNG files the page saved. A shell that isn't installed is skipped with a line that says so. Add `--shots out/page` to save a screenshot of each state of the page.
 
 The sample walks in `site/public/samples/` are made up. Each was traced along paths mapped on OpenStreetMap, with invented times. Each comes as a GPX file and a scene file built from it with the default options. After a change to the scene file format, build the scene files again:
 

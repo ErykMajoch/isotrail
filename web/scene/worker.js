@@ -5,14 +5,16 @@
 // In:  { type: 'build', id, gpx, name, options, now, servers, skip }, { type: 'cancel', id },
 //      { type: 'cache-size', id }, { type: 'clear-cache', id },
 //      { type: 'check', id, what: 'options' | 'palette' | 'theme', name, text },
-//      { type: 'servers', id, gpx, name, options, now, skip }, { type: 'adjust', id, scene, options }
+//      { type: 'servers', id, gpx, name, options, now, skip }, { type: 'adjust', id, scene, options },
+//      { type: 'command', id, options, input }
 // Out: { type: 'progress', step, done, total, server }, { type: 'slow', kind, seconds },
 //      { type: 'wait', kind, why, attempt, attempts, ms, until },
 //      { type: 'built', scene, warnings, notes, passes, ms, fetched, cached, unsaved, memory },
 //      { type: 'failed', reason, message }, { type: 'cancelled' },
-//      { type: 'cache', bytes, entries }, { type: 'checked' }, { type: 'adjusted', scene }
+//      { type: 'cache', bytes, entries }, { type: 'checked' }, { type: 'adjusted', scene },
+//      { type: 'command', lines, withConfig, windowsPowerShell, config, configFile }
 import init, {
-  SceneBuilder, adjust, checkOptions, checkPalette, checkTheme, loadTimezones, offline,
+  SceneBuilder, adjust, checkOptions, checkPalette, checkTheme, command, loadTimezones, offline,
 } from './pkg/isotrail_scene.js';
 
 // Each pass fetches what the last one missed or waited for
@@ -238,7 +240,7 @@ onmessage = async ({ data }) => {
   } else if (type === 'clear-cache') {
     await caches.delete(CACHE).catch(() => {});
     postMessage({ id, type: 'cache', bytes: 0, entries: 0 });
-  } else if (['check', 'servers', 'adjust'].includes(type)) {
+  } else if (['check', 'servers', 'adjust', 'command'].includes(type)) {
     try {
       await (type === 'servers' ? ready : loaded);
       const answer = quick(data);
@@ -250,7 +252,8 @@ onmessage = async ({ data }) => {
 };
 
 // What the page asks without fetching anything
-function quick({ type, what, name, text, gpx, options, now, skip, scene }) {
+function quick({ type, what, name, text, gpx, options, now, skip, scene, input }) {
+  if (type === 'command') return { type: 'command', ...command(options ?? '{}', input ?? '') };
   if (type === 'adjust') return { type: 'adjusted', scene: adjust(new Uint8Array(scene), options ?? '{}') };
   if (type === 'servers') {
     // Building the scene's plan names the servers that can serve its slab

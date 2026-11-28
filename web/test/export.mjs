@@ -19,14 +19,14 @@
 // exits with 1 if any check fails
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, normalize } from 'node:path';
+import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { browserPath, connect, launch, quit, sleepFor } from './browser.mjs';
+import { connect, launch, nativeDrawing, quit, sleepFor } from './browser.mjs';
 import { decodePng } from './png.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -51,6 +51,44 @@ const STILLS = {
   transparent: { aspect: ['square'], background: 'transparent' },
   crowded: { aspect: ['square', 'wide'], scale: 6, stats: 'distance,gain,loss,time,elapsed,high,low,speed,pace' },
   'no text': { aspect: ['feed'], overlay: 'none' },
+  'title and subtitle': { aspect: ['story'], title: 'Grań Rysów: Morskie Oko', subtitle: 'Łódź to Zakopane', 'date-format': 'short' },
+  'text options': {
+    aspect: ['feed'], 'title-size': 'small', panel: 'none', units: 'imperial', stats: 'gain,loss,elapsed,speed,pace',
+    layout: 'column', 'credit-extra': 'example.com', 'date-format': 'iso',
+  },
+  'own date': { aspect: ['wide'], date: 'Midsummer 2025', overlay: 'title,date,stats' },
+  'no credit': { aspect: ['portrait'], 'no-attribution': true },
+  'tiny frame': { size: '96x96', scale: 1 },
+  'long title': { aspect: ['square'], scale: 6, title: 'The longest day on the ridge from the old quarry to the summit and back' },
+  'palette file': { aspect: ['wide'], palette: 'warm.hex' },
+  'theme file': { aspect: ['story'], theme: 'polski.toml', stats: 'distance,gain,time,high', 'date-format': 'long' },
+};
+// Files the cases above name, by name
+const FILES = {
+  'warm.hex': [
+    '1a1423', '3b1f2b', '6b2737', 'a33b3b', 'd9693f', 'f2a65a', 'f7d08a', 'fff3d6', '2e3b2b', '4f6b3a', '7d9a4a', 'b4c96b',
+    '24435c', '3f7a8c', '7fb8c2', 'd6eef0', '5c4a3d', '8c6e54', 'bfa07a', 'e8d5b5', '202020', '585858', '9a9a9a', 'e6e6e6',
+  ].join('\n'),
+  'polski.toml': `[route]
+colour = "#3b5bdb"
+
+[labels]
+distance = "dystans"
+gain = "podejścia"
+time = "czas"
+high-point = "wysokość"
+decimal = ","
+hours = "{h} godz. {mm} min"
+minutes = "{m} min"
+date-long = "{weekday}, {day} {month} {year}"
+months = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]
+months-short = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"]
+weekdays = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
+`,
+};
+// Options the tool refuses after reading the scene, with the page's reason
+const REFUSED = {
+  'text that never fits': { size: '64x64', scale: 1, title: 'A title' },
 };
 // Fewer pixels than the smallest still above
 const TOO_MANY = 100000;
@@ -61,26 +99,12 @@ if (!existsSync(join(APP, 'isotrail_web_bg.wasm'))) {
 }
 
 const data = await mkdtemp(join(tmpdir(), 'isotrail-export-'));
-// Chrome and Edge draw through Direct3D on Windows, where isotrail would pick
-// Vulkan. SwiftShader draws in software, so the native side does too, on the
-// SwiftShader Vulkan driver the browser ships where there is one. Lavapipe
-// and WARP differ from SwiftShader in about 0.5% of the pixels. The browser's
-// own driver differs in a few dozen
-const swiftshader = SWIFTSHADER ? swiftshaderDriver(BROWSER) : null;
+const { driver: swiftshader, env } = nativeDrawing(BROWSER, SWIFTSHADER);
 if (SWIFTSHADER) {
   console.log(swiftshader
     ? `     native references drawn on ${swiftshader}`
     : `     ${BROWSER} ships no SwiftShader Vulkan driver here, so the native references are drawn on the system's software renderer`);
 }
-const env = SWIFTSHADER
-  ? {
-      ...process.env,
-      ISOTRAIL_GPU: 'software',
-      ...(swiftshader && { VK_DRIVER_FILES: swiftshader, VK_ICD_FILENAMES: swiftshader, WGPU_BACKEND: 'vulkan' }),
-    }
-  : process.platform === 'win32'
-    ? { ...process.env, WGPU_BACKEND: 'dx12' }
-    : process.env;
 const cargo = (what, list, capture = false) => {
   const run = spawnSync('cargo', ['run', '--quiet', ...list], {
     cwd: ROOT,
@@ -95,9 +119,15 @@ const cargo = (what, list, capture = false) => {
   }
   return run;
 };
+// A switch is a flag alone, and a file the page names is a path here
 const flags = (options) =>
-  Object.entries(options).flatMap(([name, value]) => [`--${name}`, Array.isArray(value) ? value.join(',') : String(value)]);
+  Object.entries(options).flatMap(([name, value]) => {
+    if (value === true) return [`--${name}`];
+    const text = Array.isArray(value) ? value.join(',') : String(value);
+    return [`--${name}`, Object.hasOwn(FILES, text) ? join(data, text) : text];
+  });
 cargo('make the test bundles', ['-p', 'isotrail-testkit', '--example', 'web_check_bundles', '--', data]);
+for (const [name, text] of Object.entries(FILES)) await writeFile(join(data, name), text);
 for (const [name, background] of Object.entries(BACKGROUNDS)) {
   cargo(`render the ${name} still`, [
     '-p', 'isotrail-cli', '--', 'render', join(data, 'hike.itb'), '-o', join(data, `still-${name}.png`),
@@ -120,6 +150,14 @@ for (const [name, options] of Object.entries(STILLS)) {
     caption: report.caption_credit ?? undefined,
     warnings: run.stderr.split(/\r?\n/).filter((line) => line.includes('WARN')).map((line) => line.replace(/^.*WARN\s+/, '')),
   };
+}
+// The tool's message for each refusal: the line after `error: `
+const refusals = {};
+for (const [name, options] of Object.entries(REFUSED)) {
+  const run = spawnSync('cargo', [
+    'run', '--quiet', '-p', 'isotrail-cli', '--', 'render', join(data, 'hike.itb'), '-o', join(data, 'refused.png'), ...flags(options),
+  ], { cwd: ROOT, encoding: 'utf8', env });
+  refusals[name] = { status: run.status, message: /^error: (.*)$/m.exec(run.stderr)?.[1] };
 }
 cargo('render the animation frames', [
   '-p', 'isotrail-export', '--example', 'clip_frames', '--',
@@ -193,10 +231,10 @@ window.overlap = async () => {
   clip.free();
   return { second, after };
 };
-window.stills = async (options, maxPixels) => {
+window.stills = async (options, maxPixels, palette, theme) => {
   let stills;
   try {
-    stills = viewer.stills(JSON.stringify(options), undefined, undefined, maxPixels);
+    stills = viewer.stills(JSON.stringify(options), palette, theme, maxPixels);
   } catch (error) {
     return { error: error.reason + ': ' + error.message };
   }
@@ -277,19 +315,6 @@ function compare(rgba, native) {
   if (pixels) console.log(`     ${detail}`);
   return { ok: pixels <= ALLOWED * (rgba.length / 4), detail };
 }
-// The SwiftShader Vulkan driver beside the browser: in its own folder on
-// Linux, and in its newest version folder on Windows
-function swiftshaderDriver(name) {
-  const home = dirname(realpathSync(browserPath(name)));
-  const versions = readdirSync(home, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && /^\d+(\.\d+)*$/.test(entry.name))
-    .map((entry) => entry.name)
-    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-  return [home, ...versions.map((version) => join(home, version))]
-    .map((folder) => join(folder, 'vk_swiftshader_icd.json'))
-    .find((file) => existsSync(file)) ?? null;
-}
-
 const within = WEBGL ? '0.5%' : '0.01%';
 const same = `is the native one, within ${within}`;
 const ms = (value) => `${value.toFixed(1)}ms`;
@@ -325,7 +350,8 @@ try {
 
   const PLENTY = 2 ** 26;
   for (const [name, options] of Object.entries(STILLS)) {
-    const made = await cdp.evaluate(`stills(${JSON.stringify(options)}, ${PLENTY})`);
+    const files = [FILES[options.palette], FILES[options.theme]].map((text) => JSON.stringify(text ?? null));
+    const made = await cdp.evaluate(`stills(${JSON.stringify(options)}, ${PLENTY}, ${files.join(', ')})`);
     const native = natives[name];
     if (made.error) {
       check(`the ${name} stills are made in the browser`, false, made.error);
@@ -345,6 +371,12 @@ try {
     check(`the ${name} stills warn as the tool does`, JSON.stringify(made.warnings) === JSON.stringify(native.warnings), `${JSON.stringify(made.warnings)} against ${JSON.stringify(native.warnings)}`);
     check(`the ${name} stills give the tool's caption credit`, made.caption === native.caption, `${made.caption} against ${native.caption}`);
     console.log(`     ${name}: ${made.times.map(ms).join(', ')}`);
+  }
+  for (const [name, options] of Object.entries(REFUSED)) {
+    const made = await cdp.evaluate(`stills(${JSON.stringify(options)}, ${PLENTY})`);
+    const tool = refusals[name];
+    check(`the tool refuses ${name}`, tool.status === 2 && Boolean(tool.message), JSON.stringify(tool));
+    check(`${name} is refused in the browser with the tool's message`, made.error === `usage: ${tool.message}`, `${made.error} against ${tool.message}`);
   }
   const refused = await cdp.evaluate(`stills(${JSON.stringify(STILLS.shapes)}, ${TOO_MANY})`);
   check('a still over the limit given is refused', refused.error?.startsWith('memory: '), JSON.stringify(refused));

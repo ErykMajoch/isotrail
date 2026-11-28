@@ -1,6 +1,6 @@
 use isotrail_bundle::SceneBundle;
 use isotrail_options::theme::theme_from_text;
-use isotrail_options::{RenderOptions, Settings};
+use isotrail_options::{RenderOptions, Settings, Shell};
 use isotrail_options::{data::SeasonArg, look::palette_from_text};
 
 use crate::Failure;
@@ -64,4 +64,89 @@ pub fn adjust(scene: &[u8], options: &str) -> Result<Vec<u8>, Failure> {
         bundle.grid.exaggeration = exaggeration;
     }
     bundle.to_bytes().map_err(damaged)
+}
+
+/// The `isotrail render` lines and the config file that give the page's
+/// stills, for options as the page holds them
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// The line with every setting
+    pub lines: Lines,
+    /// The line that reads the settings from the config file
+    pub with_config: Lines,
+    /// Whether Windows PowerShell 5.1 passes every word of the PowerShell
+    /// line as written, as PowerShell 7 does
+    pub windows_powershell: bool,
+    pub config: String,
+}
+
+/// One line for each shell
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lines {
+    pub sh: String,
+    pub powershell: String,
+}
+
+/// The name the config file is saved as
+pub const CONFIG_FILE: &str = "config.toml";
+
+/// The command for these options, with `input` for the GPX file
+pub fn command(options: &str, input: &str) -> Result<Command, Failure> {
+    let settings = Settings::from_json(options, "the options")
+        .map_err(|error| Failure::new("usage", format!("{error:#}")))?;
+    let with_config = |shell: Shell| {
+        format!(
+            "isotrail render {} --config {CONFIG_FILE}",
+            shell.quoted(input)
+        )
+    };
+    Ok(Command {
+        lines: Lines {
+            sh: settings.command_line(input, Shell::Sh),
+            powershell: settings.command_line(input, Shell::PowerShell),
+        },
+        with_config: Lines {
+            sh: with_config(Shell::Sh),
+            powershell: with_config(Shell::PowerShell),
+        },
+        windows_powershell: settings.passes_in_windows_powershell(input),
+        config: settings.config_toml(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_reads_the_options_as_the_tool_does() {
+        let made = command(
+            r#"{"aspect": ["story", "wide"], "title": "Tom's walk", "theme": "pl.toml"}"#,
+            "My walk.gpx",
+        )
+        .unwrap();
+        assert_eq!(
+            made.lines.sh,
+            r"isotrail render 'My walk.gpx' --aspect story,wide --theme pl.toml --title 'Tom'\''s walk'"
+        );
+        assert_eq!(
+            made.lines.powershell,
+            "isotrail render 'My walk.gpx' --aspect story,wide --theme pl.toml --title 'Tom''s walk'"
+        );
+        assert!(made.windows_powershell);
+        assert_eq!(
+            made.with_config.sh,
+            "isotrail render 'My walk.gpx' --config config.toml"
+        );
+        assert_eq!(
+            made.config,
+            "[render]\naspect = [\"story\", \"wide\"]\ntheme = \"pl.toml\"\ntitle = \"Tom's walk\"\n"
+        );
+        let refused = command(r#"{"scale": 17}"#, "walk.gpx").unwrap_err();
+        assert_eq!(refused.reason, "usage");
+        assert_eq!(
+            refused.message,
+            "scale in the options: expected a whole number from 1 to 16"
+        );
+    }
 }

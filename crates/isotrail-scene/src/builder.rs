@@ -47,6 +47,28 @@ pub fn adjust(scene: &[u8], options: &str) -> Result<Vec<u8>, JsValue> {
     page::adjust(scene, options).map_err(thrown)
 }
 
+/// The `isotrail render` lines and the config file for the JSON options, as
+/// `{ lines, withConfig, windowsPowerShell, config, configFile }`, where each
+/// line is `{ sh, powershell }`
+#[wasm_bindgen]
+pub fn command(options: &str, input: &str) -> Result<JsValue, JsValue> {
+    console_error_panic_hook::set_once();
+    let made = page::command(options, input).map_err(thrown)?;
+    let lines = |lines: page::Lines| {
+        object(&[
+            ("sh", lines.sh.into()),
+            ("powershell", lines.powershell.into()),
+        ])
+    };
+    Ok(object(&[
+        ("lines", lines(made.lines)),
+        ("withConfig", lines(made.with_config)),
+        ("windowsPowerShell", made.windows_powershell.into()),
+        ("config", made.config.into()),
+        ("configFile", page::CONFIG_FILE.into()),
+    ]))
+}
+
 /// A request whose answer the build needs
 #[wasm_bindgen]
 pub struct Wanted {

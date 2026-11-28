@@ -51,8 +51,15 @@ const RETRY = ['busy', 'unreachable', 'network', 'offline', 'other'];
 const WITHOUT_MAP_DATA = 'without lakes, woods and paths';
 // The value of the palette list for a palette file
 const PALETTE_FILE = 'file';
-// Options never kept between visits: the camera follows each hike
-const NOT_KEPT = [...CAMERA, 'theme'];
+// Options never kept between visits: the camera follows each hike, and the
+// title, subtitle and date are its own words
+const NOT_KEPT = [...CAMERA, 'theme', 'title', 'subtitle', 'date'];
+// Lists with at least one box to keep ticked, and what a control says
+const AT_LEAST_ONE = {
+  stats: 'tick at least one stat, or untick stats under Text on the image',
+};
+// The shell the command is shown for at first
+const SHELL = /win/i.test(navigator.userAgentData?.platform ?? navigator.platform) ? 'powershell' : 'sh';
 // The scene worker's WebAssembly memory never shrinks, so a worker that
 // grew past this for a large route is replaced by a fresh one
 const RECYCLE_BYTES = 96 * 1024 * 1024;
@@ -80,6 +87,8 @@ let previews = 0;
 let stillUrl;
 let adjusting = 0;
 let work = Promise.resolve();
+// The last value of each list in AT_LEAST_ONE that had a box ticked
+const ticked = new Map();
 
 window.__scenes = scenes;
 window.__scene = { state: 'idle', events: [] };
@@ -186,6 +195,7 @@ function makeControls() {
 }
 
 const NOTES = {
+  'Text and overlays': 'The text shows on the still and its PNG. The live diorama has none.',
   Camera: 'Turn and zoom the diorama, or type the numbers here.',
   Data: 'Some of these build the scene again from the GPX file, as each one says. What this browser keeps is used again, so only new data is downloaded. A sample walk downloads its data the first time.',
 };
@@ -225,7 +235,13 @@ async function changed(control) {
     control.say('tick at least one shape');
     return;
   }
+  if (AT_LEAST_ONE[name] && control.value === 'none') {
+    control.value = ticked.get(name);
+    control.say(AT_LEAST_ONE[name]);
+    return;
+  }
   const value = control.value;
+  if (AT_LEAST_ONE[name]) ticked.set(name, value);
   const typed = ['number', 'text', 'time', 'colour'].includes(control.element.dataset.kind);
   if (typed && value !== undefined) {
     try {
@@ -262,7 +278,13 @@ async function apply(name) {
       setLive(name);
   }
   if (['aspect', 'size'].includes(name)) nameDownload();
+  await showChanges();
+}
+
+// The still and the command, after a change
+async function showChanges() {
   await preview();
+  await showCommand();
 }
 
 // An attribute of <isotrail-hike>, removed at the default
@@ -294,6 +316,7 @@ hike.addEventListener('isotrail-view', ({ detail }) => {
     control.value = detail[name];
     control.say();
   }
+  if ($('command-set').open) queue(showCommand);
 });
 
 // --- Stills
@@ -455,8 +478,8 @@ async function downloadStills() {
   }
 }
 
-function saveFile(bytes, name) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+function saveFile(bytes, name, type = 'image/png') {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
   const link = Object.assign(document.createElement('a'), { href: url, download: name, hidden: true });
   document.body.append(link);
   link.click();
@@ -465,14 +488,75 @@ function saveFile(bytes, name) {
 }
 
 $('download-png').addEventListener('click', () => queue(downloadStills));
-$('caption-copy').addEventListener('click', async () => {
+$('caption-copy').addEventListener('click', () => copy($('caption-text'), 'The credit'));
+
+// --- The way back to the command line
+
+// The name of the GPX file the scene is built from
+function gpxName() {
+  return current.file?.name ?? current.meta.gpx?.split('/').pop() ?? '';
+}
+
+// The settings of the stills, with the scene's own
+function commandOptions() {
+  return { ...stillOptions(false), ...valuesOf(SCENE_ONLY) };
+}
+
+function shell() {
+  return document.querySelector('input[name="shell"]:checked')?.value ?? SHELL;
+}
+
+function commandFiles(input) {
+  const names = [input, paletteFile && valueOf('palette') === PALETTE_FILE ? paletteFile.name : undefined, themeFile?.name];
+  const files = names.filter(Boolean);
+  const holds = files.length > 1 ? `${files.slice(0, -1).join(', ')} and ${files.at(-1)}` : files[0];
+  return `Run it in the folder that holds ${holds}.`;
+}
+
+// The command for the settings shown, while its part of the page is open
+async function showCommand() {
+  if (!$('command-set').open || !current) return;
+  const input = gpxName();
+  const problem = $('command-problem');
   try {
-    await navigator.clipboard.writeText($('caption-text').textContent);
-    announce('The credit is copied.');
-  } catch {
-    getSelection().selectAllChildren($('caption-text'));
-    announce('The credit is selected. Copy it from there.');
+    const made = await scenes.command(commandOptions(), input);
+    window.__command = { ...made, input };
+    const chosen = shell();
+    $('command').textContent = made.lines[chosen];
+    $('command-config').textContent = made.withConfig[chosen];
+    $('command-files').textContent = commandFiles(input);
+    $('command-note').hidden = chosen !== 'powershell' || made.windowsPowerShell;
+    problem.hidden = true;
+  } catch (error) {
+    window.__command = { error: error.message };
+    problem.textContent = sentence(error.message);
+    problem.hidden = false;
   }
+}
+
+// Copies the text of `field`, or selects it where the browser won't copy
+async function copy(field, what) {
+  try {
+    await navigator.clipboard.writeText(field.textContent);
+    announce(`${what} is copied.`);
+  } catch {
+    getSelection().selectAllChildren(field);
+    announce(`${what} is selected. Copy it from there.`);
+  }
+}
+
+document.querySelector(`input[name="shell"][value="${SHELL}"]`).checked = true;
+$('command-set').addEventListener('toggle', () => queue(showCommand));
+for (const input of document.querySelectorAll('input[name="shell"]')) {
+  input.addEventListener('change', () => queue(showCommand));
+}
+$('command-copy').addEventListener('click', () => copy($('command'), 'The command'));
+$('config-copy').addEventListener('click', () => copy($('command-config'), 'The command'));
+$('config-save').addEventListener('click', () => {
+  const { config, configFile } = window.__command ?? {};
+  if (!config) return;
+  saveFile(new TextEncoder().encode(config), configFile, 'application/toml');
+  announce(`Saved ${configFile}.`);
 });
 
 // --- Building and changing the scene
@@ -532,7 +616,7 @@ async function showAdjusted(fresh) {
   if (ticket !== adjusting) return;
   hideError();
   swap(bytes, fresh);
-  await preview();
+  await showChanges();
 }
 
 function same(a, b) {
@@ -647,7 +731,9 @@ async function buildScene(file, meta) {
 
 function buildFile(file) {
   const name = file.name;
-  return buildScene(file, { name, download: `${name.replace(/\.gpx$/i, '')}.itb`, fresh: true });
+  // The tool names its files after the GPX file's name without its extension
+  const stem = name.replace(/(.)\.[^.]*$/, '$1');
+  return buildScene(file, { name, download: `${stem}.itb`, fresh: true });
 }
 
 function sampleScene(meta) {
@@ -777,7 +863,7 @@ async function choosePalette(file) {
   option.textContent = file.name;
   list.value = PALETTE_FILE;
   setLive('palette');
-  await preview();
+  await showChanges();
 }
 
 
@@ -794,7 +880,7 @@ async function chooseTheme(file) {
   }
   themeFile = { name: file.name, text };
   setTheme(URL.createObjectURL(new Blob([text], { type: 'text/plain' })));
-  await preview();
+  await showChanges();
 }
 
 // The element keeps each address it read, so every file gets a fresh one
@@ -811,7 +897,7 @@ $('theme-remove').addEventListener('click', () => {
   controls.get('theme').value = undefined;
   themeFile = undefined;
   setTheme(undefined);
-  queue(preview);
+  queue(showChanges);
 });
 
 // --- Map data servers
@@ -844,6 +930,7 @@ async function resetAll() {
     control.value = undefined;
     control.say();
   }
+  ticked.clear();
   paletteFile = undefined;
   controls.get('palette').input.querySelector(`option[value="${PALETTE_FILE}"]`)?.remove();
   themeFile = undefined;

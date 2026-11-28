@@ -32,7 +32,7 @@ pub use describe::{Kind, OptionInfo, Output, describe};
 pub use files::{file_problem, io_words, read_named, read_text};
 pub use notes::heard_while;
 pub use settings::{
-    NOT_SETTINGS, Settings, bad_value, clock_time, conflicting, flag, long_name, not_both,
+    NOT_SETTINGS, Settings, Shell, bad_value, clock_time, conflicting, flag, long_name, not_both,
     reason_alone, same_setting, setting, unknown,
 };
 pub use words::plain;
