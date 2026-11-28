@@ -968,6 +968,17 @@ class IsotrailHike extends HTMLElement {
     return viewer.stills(options, palette, theme, maxPixels);
   }
 
+  // The GIFs `isotrail render -o walk.gif` writes, as stills takes them
+  gifs(options, palette, theme, maxPixels) {
+    const viewer = this.#viewer;
+    if (!viewer?.gifs) {
+      const error = new Error(viewer ? 'this runtime draws no GIFs' : 'the diorama is not shown yet');
+      error.reason = 'runtime';
+      throw error;
+    }
+    return viewer.gifs(options, palette, theme, maxPixels);
+  }
+
   // Downloads the renderer and the scene now, whatever load says, or tries
   // again after a failure
   load() {

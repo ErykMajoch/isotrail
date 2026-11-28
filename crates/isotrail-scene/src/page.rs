@@ -90,26 +90,30 @@ pub struct Lines {
 /// The name the config file is saved as
 pub const CONFIG_FILE: &str = "config.toml";
 
-/// The command for these options, with `input` for the GPX file
-pub fn command(options: &str, input: &str) -> Result<Command, Failure> {
+/// The command for these options, with `input` for the GPX file and
+/// `output` for a file other than the usual PNG, such as `walk.gif`
+pub fn command(options: &str, input: &str, output: Option<&str>) -> Result<Command, Failure> {
     let settings = Settings::from_json(options, "the options")
         .map_err(|error| Failure::new("usage", format!("{error:#}")))?;
     let with_config = |shell: Shell| {
+        let output = output.map_or_else(String::new, |output| {
+            format!(" -o {}", shell.quoted(output))
+        });
         format!(
-            "isotrail render {} --config {CONFIG_FILE}",
+            "isotrail render {}{output} --config {CONFIG_FILE}",
             shell.quoted(input)
         )
     };
     Ok(Command {
         lines: Lines {
-            sh: settings.command_line(input, Shell::Sh),
-            powershell: settings.command_line(input, Shell::PowerShell),
+            sh: settings.command_line(input, output, Shell::Sh),
+            powershell: settings.command_line(input, output, Shell::PowerShell),
         },
         with_config: Lines {
             sh: with_config(Shell::Sh),
             powershell: with_config(Shell::PowerShell),
         },
-        windows_powershell: settings.passes_in_windows_powershell(input),
+        windows_powershell: settings.passes_in_windows_powershell(input, output),
         config: settings.config_toml(),
     })
 }
@@ -123,6 +127,7 @@ mod tests {
         let made = command(
             r#"{"aspect": ["story", "wide"], "title": "Tom's walk", "theme": "pl.toml"}"#,
             "My walk.gpx",
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -142,11 +147,25 @@ mod tests {
             made.config,
             "[render]\naspect = [\"story\", \"wide\"]\ntheme = \"pl.toml\"\ntitle = \"Tom's walk\"\n"
         );
-        let refused = command(r#"{"scale": 17}"#, "walk.gpx").unwrap_err();
+        let refused = command(r#"{"scale": 17}"#, "walk.gpx", None).unwrap_err();
         assert_eq!(refused.reason, "usage");
         assert_eq!(
             refused.message,
             "scale in the options: expected a whole number from 1 to 16"
         );
+    }
+
+    #[test]
+    fn a_gif_is_named_on_each_line() {
+        let made = command(r#"{"orbit": 0}"#, "My walk.gpx", Some("My walk.gif")).unwrap();
+        assert_eq!(
+            made.lines.sh,
+            "isotrail render 'My walk.gpx' -o 'My walk.gif' --orbit 0"
+        );
+        assert_eq!(
+            made.with_config.powershell,
+            "isotrail render 'My walk.gpx' -o 'My walk.gif' --config config.toml"
+        );
+        assert_eq!(made.config, "[render]\norbit = 0\n");
     }
 }

@@ -8,11 +8,13 @@ import description from '../options.json';
 export const OPTIONS = new Map(description.map((option) => [option.name, option]));
 
 // The groups shown, in the usage guide's order
-export const GROUPS = ['Image', 'Terrain and look', 'Scene, light and route', 'Text and overlays', 'Camera', 'Data'];
+export const GROUPS = [
+  'Image', 'Terrain and look', 'Scene, light and route', 'Text and overlays', 'Camera', 'Animation', 'Encoding', 'Data',
+];
+// Shown only while a GIF is chosen
+export const GIF_GROUPS = ['Animation', 'Encoding'];
 // Shown above the groups
 export const FIRST = ['aspect', 'palette', 'season', 'weather', 'time'];
-// Groups that come with animations and their files
-export const LATER_GROUPS = ['Animation', 'Encoding'];
 // Change a finished scene, with no download
 export const ADJUST = ['exaggeration', 'season', 'no-weather'];
 // Need the scene built again from the GPX file
@@ -26,6 +28,9 @@ export const TEXT = [
 ];
 // Change only the stills
 export const STILL = ['scale', 'size', 'safe-area', ...TEXT];
+// Change only the GIFs. The other animation options also change how the
+// diorama plays, but a GIF that loops doesn't make the play button loop
+export const CLIP = ['fps', 'step-fps', 'gif-scale', 'loop'];
 // Left out of the page, and why
 export const LEFT_OUT = {
   offline: 'a page has no cache folder to build from',
@@ -79,6 +84,14 @@ const LABELS = {
   'title-size': 'Title size',
   'date-format': 'Date format',
   'credit-extra': 'Your own credit line',
+  duration: 'Length',
+  hold: 'Hold at the end',
+  'loop-back': 'Loop back',
+  fps: 'Frames a second',
+  'step-fps': 'Steps a second',
+  orbit: 'Camera turn',
+  'gif-scale': 'GIF scale',
+  loop: 'Plays',
 };
 // Hints that say more than the help line does on a page
 const HINTS = {
@@ -88,6 +101,10 @@ const HINTS = {
   subtitle: 'A line under the title. Type none to keep a long title in one piece.',
   date: "Leave it empty for the hike's date.",
   stats: 'The stats to show, in the order of the boxes. Time is the moving time.',
+  duration: 'Length in seconds, from 1 to 60.',
+  fps: 'Frames a second, from 1 to 50.',
+  'gif-scale': 'Output pixels per drawn pixel, from 1 to the scale. A GIF scale of 1 is about a quarter of the bytes.',
+  loop: 'How many times the GIF plays: forever, once, or a number from 1 to 1000.',
 };
 // What a choice with no default shows
 const UNSET = { weather: 'As recorded' };
@@ -106,19 +123,22 @@ export const SERVERS = [
   { name: 'overpass-api', title: 'overpass-api.de', runs: 'Run by FOSSGIS. It is often busy.' },
 ];
 
-// Where an option goes on the page: `first`, `group`, `later` or `left-out`
+// Where an option goes on the page: `first`, `group`, `later` (options only
+// for MP4s) or `left-out`
 export function place(option) {
   if (Object.hasOwn(LEFT_OUT, option.name)) return 'left-out';
   if (FIRST.includes(option.name)) return 'first';
-  if (LATER_GROUPS.includes(option.group)) return 'later';
+  if (!option.outputs.some((output) => ['png', 'gif'].includes(output))) return 'later';
   return 'group';
 }
 
 // How a change reaches the diorama: `camera`, `adjust`, `rebuild`, `file`,
-// `still` (the stills only) or `live` (an attribute of <isotrail-hike>)
+// `still` (the stills only), `clip` (the GIFs only) or `live` (an attribute
+// of <isotrail-hike>)
 export function route(name) {
   if (CAMERA.includes(name)) return 'camera';
   if (STILL.includes(name)) return 'still';
+  if (CLIP.includes(name)) return 'clip';
   if (ADJUST.includes(name)) return 'adjust';
   if (REBUILD.includes(name)) return 'rebuild';
   if (name === 'theme') return 'file';

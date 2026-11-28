@@ -15,12 +15,15 @@
 // the goldens of two graphics cards.
 // The check prints each count. Finished stills, with their text and as PNG
 // files, are compared with the files isotrail render writes, with the same
-// warnings and caption credit. It also prints how long each read takes, and
-// exits with 1 if any check fails
+// warnings and caption credit. So are GIFs: the same file, or the same
+// frames at the same times within those shares. A cancelled GIF has to give
+// back its GPU objects and memory, and a GIF is made while timers and
+// animation frames never fire, as in a hidden tab. It also prints how long
+// each read takes, and exits with 1 if any check fails
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
@@ -92,6 +95,26 @@ const REFUSED = {
 };
 // Fewer pixels than the smallest still above
 const TOO_MANY = 100000;
+// GIFs: each case's scene and options, as the page gives them
+const GIFS = {
+  defaults: { scene: 'hike.itb', options: { aspect: ['story'] } },
+  'no orbit': { scene: 'hike.itb', options: { aspect: ['story'], orbit: 0 } },
+  'loop back': { scene: 'hike.itb', options: { aspect: ['story'], 'loop-back': true } },
+  'GIF scale 1': { scene: 'hike.itb', options: { aspect: ['story'], 'gif-scale': 1 } },
+  'time pace': { scene: 'paced.itb', options: { aspect: ['story'], pace: 'time' } },
+  'two shapes, short': {
+    scene: 'hike.itb', options: { aspect: ['square', 'wide'], scale: 6, duration: 2, fps: 10, 'step-fps': 5, loop: 3 },
+  },
+};
+// Options the tool refuses for a GIF
+const GIF_REFUSED = {
+  'a GIF over 60s': { duration: 70 },
+  'a GIF over 50 frames a second': { fps: 55 },
+  'a GIF without a palette': { palette: 'none' },
+  'a GIF scale over the scale': { 'gif-scale': 4 },
+};
+// A short GIF, for the checks that make several
+const SHORT = { aspect: ['square'], scale: 6, duration: 2, fps: 10 };
 
 if (!existsSync(join(APP, 'isotrail_web_bg.wasm'))) {
   console.error('web/app/pkg has no renderer: build it first with sh web/build-app.sh');
@@ -159,6 +182,34 @@ for (const [name, options] of Object.entries(REFUSED)) {
   ], { cwd: ROOT, encoding: 'utf8', env });
   refusals[name] = { status: run.status, message: /^error: (.*)$/m.exec(run.stderr)?.[1] };
 }
+// The tool's GIFs, as for the stills
+const gifNatives = {};
+for (const [name, { scene, options }] of Object.entries(GIFS)) {
+  const stem = name.replaceAll(' ', '-').replaceAll(',', '');
+  const run = cargo(`render the ${name} GIFs`, [
+    '--release', '-p', 'isotrail-cli', '--', 'render', join(data, scene), '-o', join(data, 'gifs', `${stem}.gif`),
+    ...flags(options), '--json',
+  ], true);
+  const report = JSON.parse(run.stdout);
+  gifNatives[name] = {
+    stem,
+    files: report.files.map((file) => file.path),
+    caption: report.caption_credit ?? undefined,
+    warnings: run.stderr.split(/\r?\n/).filter((line) => line.includes('WARN')).map((line) => line.replace(/^.*WARN\s+/, '')),
+  };
+}
+for (const [name, options] of Object.entries(GIF_REFUSED)) {
+  const run = spawnSync('cargo', [
+    'run', '--quiet', '-p', 'isotrail-cli', '--', 'render', join(data, 'hike.itb'), '-o', join(data, 'refused.gif'), ...flags(options),
+  ], { cwd: ROOT, encoding: 'utf8', env });
+  refusals[name] = { status: run.status, message: /^error: (.*)$/m.exec(run.stderr)?.[1] };
+}
+if (spawnSync('cargo', ['build', '--quiet', '-p', 'isotrail-testkit', '--example', 'compare_gifs'], { cwd: ROOT, stdio: 'inherit' }).status !== 0) {
+  console.error('could not build the GIF comparison with cargo');
+  process.exit(1);
+}
+await mkdir(join(data, 'uploads'), { recursive: true });
+
 cargo('render the animation frames', [
   '-p', 'isotrail-export', '--example', 'clip_frames', '--',
   join(data, 'timed.itb'), `${SIZE.width}x${SIZE.height}`, join(data, 'frames'), SAMPLED.join(','),
@@ -174,8 +225,9 @@ const base64 = (bytes) => {
   return btoa(text);
 };
 let viewer;
+let wasm;
 window.openHike = async (file, backend) => {
-  await init();
+  wasm = await init();
   viewer?.free();
   const bytes = new Uint8Array(await (await fetch('/data/' + file)).arrayBuffer());
   const canvas = Object.assign(document.createElement('canvas'), { width, height });
@@ -251,6 +303,89 @@ window.stills = async (options, maxPixels, palette, theme) => {
   stills.free();
   return made;
 };
+// The next task, as the page's GIF loop waits for it
+const nextTask = () => new Promise((resolve) => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = resolve;
+  channel.port2.postMessage(undefined);
+});
+// Makes the GIFs as the page does and sends each to the server as \`upload\`
+// with the part of its name
+window.gifs = async (options, maxPixels, upload) => {
+  let job;
+  try {
+    job = viewer.gifs(JSON.stringify(options), null, null, maxPixels);
+  } catch (error) {
+    return { error: error.reason + ': ' + error.message };
+  }
+  const tasks = [];
+  const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => e.duration)));
+  try { observer.observe({ type: 'longtask' }); } catch {}
+  const names = job.names;
+  const start = performance.now();
+  let estimate;
+  try {
+    estimate = await job.estimate();
+  } catch (error) {
+    job.free();
+    return { error: error.reason + ': ' + error.message };
+  }
+  const estimated = performance.now();
+  const files = [];
+  const times = [];
+  let parts = [];
+  let madeAtFirst;
+  let made;
+  for (;;) {
+    const before = performance.now();
+    const step = await job.next();
+    if (!step) break;
+    times.push(performance.now() - before);
+    if (madeAtFirst === undefined) madeAtFirst = __gpu.made;
+    if (step.bytes) parts.push(new Blob([step.bytes]));
+    if (step.done) {
+      const blob = new Blob(parts, { type: 'image/gif' });
+      parts = [];
+      await fetch('/upload/' + upload + '-' + names[step.file] + '.gif', { method: 'POST', body: blob });
+      files.push(blob.size);
+      if (made === undefined) made = __gpu.made - madeAtFirst;
+    }
+    await nextTask();
+  }
+  const total = performance.now() - start;
+  const result = {
+    names, warnings: job.warnings, caption: job.caption, frames: job.frames, estimate, files, times, made,
+    estimating: estimated - start, total, memory: wasm.memory.buffer.byteLength,
+  };
+  job.free();
+  observer.disconnect();
+  result.longest = Math.max(0, ...tasks);
+  return result;
+};
+// Starts the GIFs, stops after \`at\` frames and frees them, as the page's
+// cancel does
+window.cancelGif = async (options, at) => {
+  const job = viewer.gifs(JSON.stringify(options), null, null, 2 ** 26);
+  await job.estimate();
+  for (let frame = 0; frame < at; frame++) {
+    if (!await job.next()) break;
+    await nextTask();
+  }
+  job.free();
+  await nextTask();
+  return { live: __gpu.live(), memory: wasm.memory.buffer.byteLength };
+};
+window.gpuLive = () => ({ live: __gpu.live(), memory: wasm.memory.buffer.byteLength });
+// A GIF made while timers and animation frames never fire
+window.withoutTimers = async (options, upload) => {
+  const kept = [window.setTimeout, window.setInterval, window.requestAnimationFrame];
+  window.setTimeout = window.setInterval = window.requestAnimationFrame = () => 0;
+  try {
+    return await window.gifs(options, 2 ** 26, upload);
+  } finally {
+    [window.setTimeout, window.setInterval, window.requestAnimationFrame] = kept;
+  }
+};
 window.tooLarge = () => {
   try { viewer.still(100000, 10).free(); return ''; } catch (error) { return error.reason + ': ' + error.message; }
 };
@@ -258,20 +393,31 @@ window.ready = true;
 </script>`;
 
 const INSTRUMENT = `
-  window.__gpu = { made: 0 };
-  const count = (proto, names) => {
+  window.__gpu = { made: 0, destroyed: 0, live: () => __gpu.made - __gpu.destroyed };
+  const count = (proto, names, key) => {
     if (!proto) return;
     for (const name of names) {
       const original = proto[name];
-      proto[name] = function (...a) { __gpu.made++; return original.apply(this, a); };
+      proto[name] = function (...a) { __gpu[key]++; return original.apply(this, a); };
     }
   };
-  count(window.GPUDevice?.prototype, ['createTexture', 'createBuffer']);
-  count(window.WebGL2RenderingContext?.prototype, ['createTexture', 'createBuffer', 'createFramebuffer']);
+  count(window.GPUDevice?.prototype, ['createTexture', 'createBuffer'], 'made');
+  count(window.GPUTexture?.prototype, ['destroy'], 'destroyed');
+  count(window.GPUBuffer?.prototype, ['destroy'], 'destroyed');
+  count(window.WebGL2RenderingContext?.prototype, ['createTexture', 'createBuffer', 'createFramebuffer'], 'made');
+  count(window.WebGL2RenderingContext?.prototype, ['deleteTexture', 'deleteBuffer', 'deleteFramebuffer'], 'destroyed');
 `;
 
 const server = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  if (req.method === 'POST' && path.startsWith('/upload/')) {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    await writeFile(join(data, 'uploads', normalize(path.slice(8))), Buffer.concat(chunks));
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   if (path === '/') {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(PAGE);
@@ -315,6 +461,23 @@ function compare(rgba, native) {
   if (pixels) console.log(`     ${detail}`);
   return { ok: pixels <= ALLOWED * (rgba.length / 4), detail };
 }
+// A GIF from the page against the tool's: the same file, or the same frames
+// at the same times with at most the share of pixels allowed differing
+function compareGifs(page, tool) {
+  const run = spawnSync('cargo', ['run', '--quiet', '-p', 'isotrail-testkit', '--example', 'compare_gifs', '--', page, tool], {
+    cwd: ROOT, encoding: 'utf8',
+  });
+  if (run.status !== 0) return { ok: false, detail: run.stderr.trim().split(/\r?\n/).at(-1) };
+  const found = JSON.parse(run.stdout);
+  const detail = `${found.frames[0]} and ${found.frames[1]} frames, at most ${found.worst} of ${found.pixels} pixels differ at ${found.differing_moments} moments`;
+  console.log(`     ${detail}`);
+  const timed = found.sized && found.length_cs[0] === found.length_cs[1];
+  return { ok: timed && found.worst <= ALLOWED * found.pixels, detail };
+}
+const heapUsed = async () => {
+  await cdp.send('HeapProfiler.collectGarbage');
+  return (await cdp.send('Runtime.getHeapUsage')).usedSize;
+};
 const within = WEBGL ? '0.5%' : '0.01%';
 const same = `is the native one, within ${within}`;
 const ms = (value) => `${value.toFixed(1)}ms`;
@@ -384,6 +547,72 @@ try {
   check('options the tool refuses are refused with its message', bad.error?.startsWith('usage: ') && bad.error.includes('--scale'), JSON.stringify(bad));
   const after = await cdp.evaluate(`stills(${JSON.stringify(STILLS['scale 6'])}, ${PLENTY})`);
   check('stills are made after a refusal', after.files?.length === 1, JSON.stringify(after.error));
+
+  // GIFs
+  for (const [name, { scene, options }] of Object.entries(GIFS)) {
+    await cdp.evaluate(`openHike(${JSON.stringify(scene)}, ${backend})`);
+    const native = gifNatives[name];
+    const made = await cdp.evaluate(`gifs(${JSON.stringify(options)}, ${PLENTY}, ${JSON.stringify(native.stem)})`);
+    if (made.error) {
+      check(`the ${name} GIFs are made in the browser`, false, made.error);
+      continue;
+    }
+    const several = made.names.length > 1;
+    const expected = made.names.map((part) => join(data, 'gifs', several ? `${native.stem}-${part}.gif` : `${native.stem}.gif`));
+    check(`the ${name} GIFs are named as the tool names them`, JSON.stringify(expected) === JSON.stringify(native.files), `${made.names}`);
+    for (const [at, file] of native.files.entries()) {
+      const upload = join(data, 'uploads', `${native.stem}-${made.names[at]}.gif`);
+      const gif = await readFile(upload).catch(() => Buffer.alloc(0));
+      const wrote = await readFile(file);
+      const label = `the ${name} GIF ${several ? `${made.names[at]} ` : ''}from the browser`;
+      const sameFile = gif.equals(wrote);
+      if (sameFile) console.log('     the same file');
+      const { ok, detail } = sameFile ? { ok: true } : compareGifs(upload, file);
+      check(`${label} is the tool's file, or its frames within ${within}`, ok, detail);
+      const ratio = made.estimate[at] / wrote.length;
+      console.log(`     ${made.names[at]}: ${wrote.length} bytes, estimated ${Math.round(made.estimate[at])} (${ratio.toFixed(2)}x)`);
+      check(`${label} is estimated within half or double its size`, ratio >= 0.5 && ratio <= 2, ratio.toFixed(2));
+    }
+    check(`the ${name} GIFs warn as the tool does`, JSON.stringify(made.warnings) === JSON.stringify(native.warnings), `${JSON.stringify(made.warnings)} against ${JSON.stringify(native.warnings)}`);
+    check(`the ${name} GIFs give the tool's caption credit`, made.caption === native.caption, `${made.caption} against ${native.caption}`);
+    check(`making the ${name} GIF makes no GPU objects after its first frame`, made.made === 0, `${made.made} made`);
+    const sorted = [...made.times].sort((a, b) => a - b);
+    console.log(
+      `     ${name}: ${made.files.length} file(s), ${made.times.length} frames in ${ms(made.total)} (size worked out in ${ms(made.estimating)}): median ${ms(quantile(sorted, 0.5))}, slowest ${ms(sorted.at(-1))}; longest task ${ms(made.longest)}; WebAssembly memory ${(made.memory / 2 ** 20).toFixed(0)}MB`,
+    );
+  }
+  await cdp.evaluate(`openHike('hike.itb', ${backend})`);
+  for (const [name, options] of Object.entries(GIF_REFUSED)) {
+    const made = await cdp.evaluate(`gifs(${JSON.stringify(options)}, ${PLENTY}, 'refused')`);
+    const tool = refusals[name];
+    check(`the tool refuses ${name}`, tool.status === 2 && Boolean(tool.message), JSON.stringify(tool));
+    check(`${name} is refused in the browser with the tool's message`, made.error === `usage: ${tool.message}`, `${made.error} against ${tool.message}`);
+  }
+  const bigGif = await cdp.evaluate(`gifs(${JSON.stringify(GIFS.defaults.options)}, ${TOO_MANY}, 'big')`);
+  check('a GIF over the limit given is refused', bigGif.error?.startsWith('memory: '), JSON.stringify(bigGif.error));
+
+  // A cancelled GIF gives back what it took. The first one may grow
+  // WebAssembly memory, which never shrinks, so the others are measured
+  await cdp.evaluate(`cancelGif(${JSON.stringify(GIFS.defaults.options)}, 50)`);
+  const before = await cdp.evaluate('gpuLive()');
+  const heapBefore = await heapUsed();
+  const cancels = [];
+  for (let i = 0; i < 3; i++) cancels.push(await cdp.evaluate(`cancelGif(${JSON.stringify(GIFS.defaults.options)}, 50)`));
+  const heapAfter = await heapUsed();
+  console.log(`     GPU objects ${before.live} before, ${cancels.map((c) => c.live).join(', ')} after each cancel; WebAssembly memory ${before.memory} then ${cancels.map((c) => c.memory).join(', ')}; JavaScript heap ${heapBefore} then ${heapAfter}`);
+  check('a cancelled GIF leaves no GPU objects behind', cancels.every((c) => c.live === before.live), cancels.map((c) => c.live).join(', '));
+  check('cancelled GIFs leave WebAssembly memory where it was', cancels.every((c) => c.memory === cancels[0].memory), cancels.map((c) => c.memory).join(', '));
+  check('cancelled GIFs leave the JavaScript heap where it was, within 1MB', Math.abs(heapAfter - heapBefore) < 2 ** 20, `${heapBefore} then ${heapAfter}`);
+
+  // Timers and animation frames wait in a hidden tab. The GIF mustn't
+  const quiet = await cdp.evaluate(`withoutTimers(${JSON.stringify(SHORT)}, 'quiet')`);
+  check('a GIF is made while timers and animation frames never fire', quiet.files?.length === 1, JSON.stringify(quiet.error));
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const hidden = await cdp.evaluate('document.visibilityState');
+  const behind = await cdp.evaluate(`gifs(${JSON.stringify(SHORT)}, ${PLENTY}, 'behind')`);
+  await cdp.send('Target.closeTarget', { targetId });
+  console.log(`     with another tab in front, this one is ${hidden}`);
+  check('a GIF is made with another tab in front', behind.files?.length === 1, JSON.stringify(behind.error));
 
   await cdp.evaluate(`openHike('timed.itb', ${backend})`);
   const clip = await cdp.evaluate(`clip(${JSON.stringify(SAMPLED)})`);

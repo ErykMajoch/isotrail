@@ -6,7 +6,7 @@
 //      { type: 'cache-size', id }, { type: 'clear-cache', id },
 //      { type: 'check', id, what: 'options' | 'palette' | 'theme', name, text },
 //      { type: 'servers', id, gpx, name, options, now, skip }, { type: 'adjust', id, scene, options },
-//      { type: 'command', id, options, input }
+//      { type: 'command', id, options, input, output }
 // Out: { type: 'progress', step, done, total, server }, { type: 'slow', kind, seconds },
 //      { type: 'wait', kind, why, attempt, attempts, ms, until },
 //      { type: 'built', scene, warnings, notes, passes, ms, fetched, cached, unsaved, memory },
@@ -252,8 +252,8 @@ onmessage = async ({ data }) => {
 };
 
 // What the page asks without fetching anything
-function quick({ type, what, name, text, gpx, options, now, skip, scene, input }) {
-  if (type === 'command') return { type: 'command', ...command(options ?? '{}', input ?? '') };
+function quick({ type, what, name, text, gpx, options, now, skip, scene, input, output }) {
+  if (type === 'command') return { type: 'command', ...command(options ?? '{}', input ?? '', output) };
   if (type === 'adjust') return { type: 'adjusted', scene: adjust(new Uint8Array(scene), options ?? '{}') };
   if (type === 'servers') {
     // Building the scene's plan names the servers that can serve its slab

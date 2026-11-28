@@ -62,6 +62,11 @@ impl ClipFrames {
         self.moments.is_empty()
     }
 
+    /// What each frame shows, in order
+    pub fn moments(&self) -> &[Moment] {
+        &self.moments
+    }
+
     /// Moves on to the next frame and returns what it shows, or `None` after
     /// the last. The frame is drawn into the target only when it shows
     /// another moment than the one before; then the flag is true and the
@@ -75,8 +80,34 @@ impl ClipFrames {
     ) -> Option<(Moment, bool)> {
         let moment = *self.moments.get(self.next)?;
         self.next += 1;
+        Some((moment, self.draw(gpu, renderer, bundle, look, moment)))
+    }
+
+    /// Draws frame `index` out of turn, as for sampling a few frames first,
+    /// and says whether the target changed. `advance` goes on from where it
+    /// was
+    pub fn draw_at(
+        &mut self,
+        gpu: &Gpu,
+        renderer: &TerrainRenderer,
+        bundle: &SceneBundle,
+        look: &Look,
+        index: usize,
+    ) -> Option<bool> {
+        let moment = *self.moments.get(index)?;
+        Some(self.draw(gpu, renderer, bundle, look, moment))
+    }
+
+    fn draw(
+        &mut self,
+        gpu: &Gpu,
+        renderer: &TerrainRenderer,
+        bundle: &SceneBundle,
+        look: &Look,
+        moment: Moment,
+    ) -> bool {
         if self.drawn == Some(moment.time_s) {
-            return Some((moment, false));
+            return false;
         }
         if self.motion.sun.is_none() {
             let conditions = &self.motion.conditions;
@@ -98,7 +129,7 @@ impl ClipFrames {
             look,
         );
         self.drawn = Some(moment.time_s);
-        Some((moment, true))
+        true
     }
 
     /// Where the frames are drawn

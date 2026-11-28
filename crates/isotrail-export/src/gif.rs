@@ -192,19 +192,7 @@ impl<W: Write> GifWriter<W> {
     /// Adds the next frame, shown for one frame time, or longer while the
     /// frames after it look the same
     pub fn push(&mut self, frame: &Frame) -> Result<(), ExportError> {
-        if (frame.width(), frame.height()) != (self.width, self.height) {
-            return Err(ExportError::FrameSize {
-                expected: (self.width, self.height),
-                actual: (frame.width(), frame.height()),
-            });
-        }
-        let indices: Vec<u8> = frame
-            .rgba()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&[r, g, b, a]| self.index(r, g, b, a))
-            .collect();
+        let indices = self.indices(frame)?;
         let first = self.previous.is_empty();
         if !first && indices == self.previous {
             self.pushed += 1;
@@ -225,6 +213,28 @@ impl<W: Write> GifWriter<W> {
     pub fn finish(mut self) -> Result<W, ExportError> {
         self.flush(None)?;
         Ok(self.encoder.into_inner()?)
+    }
+
+    /// Where the GIF goes, holding what has been written so far: the frame
+    /// pushed last is written once the next one differs, or at `finish`
+    pub fn get_mut(&mut self) -> &mut W {
+        self.encoder.get_mut()
+    }
+
+    fn indices(&mut self, frame: &Frame) -> Result<Vec<u8>, ExportError> {
+        if (frame.width(), frame.height()) != (self.width, self.height) {
+            return Err(ExportError::FrameSize {
+                expected: (self.width, self.height),
+                actual: (frame.width(), frame.height()),
+            });
+        }
+        Ok(frame
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[r, g, b, a]| self.index(r, g, b, a))
+            .collect())
     }
 
     fn index(&mut self, r: u8, g: u8, b: u8, a: u8) -> u8 {
@@ -312,6 +322,94 @@ impl<W: Write> GifWriter<W> {
         }
         self.pending = next;
         Ok(())
+    }
+}
+
+/// Counts the bytes written to it
+#[derive(Default)]
+struct Counter(u64);
+
+impl Write for Counter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Estimates a GIF's size from its first frame and a few changes between
+/// frames that follow each other, without writing it
+pub struct GifEstimate {
+    sizer: GifWriter<Counter>,
+    header: u64,
+    first: u64,
+    changes: Vec<u64>,
+}
+
+impl GifEstimate {
+    /// For frames as `GifWriter::new` takes them
+    pub fn new(
+        width: u32,
+        height: u32,
+        look: &Look,
+        options: GifOptions,
+    ) -> Result<GifEstimate, ExportError> {
+        let sizer = GifWriter::new(Counter::default(), width, height, look, options)?;
+        Ok(GifEstimate {
+            header: sizer.encoder.get_ref().0,
+            sizer,
+            first: 0,
+            changes: Vec::new(),
+        })
+    }
+
+    /// Counts what the first frame adds
+    pub fn first(&mut self, frame: &Frame) -> Result<(), ExportError> {
+        let indices = self.sizer.indices(frame)?;
+        let encoded = self.sizer.encode(&indices, None);
+        self.first = self.written(encoded)?;
+        Ok(())
+    }
+
+    /// Counts what `next` adds after `previous`
+    pub fn change(&mut self, previous: &Frame, next: &Frame) -> Result<(), ExportError> {
+        let before = self.sizer.indices(previous)?;
+        let after = self.sizer.indices(next)?;
+        if before == after {
+            self.changes.push(0);
+            return Ok(());
+        }
+        let encoded = if self.sizer.see_through {
+            self.sizer.encode(&after, None)
+        } else {
+            self.sizer.encode(&after, Some(&before))
+        };
+        let bytes = self.written(encoded)?;
+        self.changes.push(bytes);
+        Ok(())
+    }
+
+    /// The size of a GIF whose frames after the first change `changes` times
+    pub fn bytes(&self, changes: usize) -> u64 {
+        let counted = self.changes.len() as u64;
+        let changed = match counted {
+            0 => 0,
+            _ => self.changes.iter().sum::<u64>() * changes as u64 / counted,
+        };
+        // The trailer is one byte
+        self.header + self.first + changed + 1
+    }
+
+    fn written(&mut self, frame: Option<gif::Frame<'static>>) -> Result<u64, ExportError> {
+        let Some(frame) = frame else {
+            return Ok(0);
+        };
+        let before = self.sizer.encoder.get_ref().0;
+        self.sizer.encoder.write_frame(&frame)?;
+        Ok(self.sizer.encoder.get_ref().0 - before)
     }
 }
 
@@ -444,6 +542,38 @@ mod tests {
             .unwrap();
         let decoded = decode_gif(&gif.finish().unwrap());
         assert_eq!(&decoded[0].rgba[..4], RED);
+    }
+
+    #[test]
+    fn an_estimate_from_every_change_is_the_size() {
+        let frames = [
+            frame(&[RED, RED, RED, RED]),
+            frame(&[RED, RED, RED, BLUE]),
+            frame(&[RED, RED, RED, BLUE]),
+            frame(&[BLUE, RED, RED, BLUE]),
+            frame(&[BLUE, BLUE, BLUE, BLUE]),
+        ];
+        let look = Look::default();
+        let mut gif = GifWriter::new(Vec::new(), 2, 2, &look, options(3, 10)).unwrap();
+        let mut estimate = GifEstimate::new(2, 2, &look, options(3, 10)).unwrap();
+        estimate.first(&frames[0]).unwrap();
+        for pair in frames.windows(2) {
+            estimate.change(&pair[0], &pair[1]).unwrap();
+        }
+        for frame in &frames {
+            gif.push(frame).unwrap();
+        }
+        let written = gif.finish().unwrap().len() as u64;
+        // A repeated frame only lengthens the one before
+        assert_eq!(estimate.changes[1], 0);
+        assert_eq!(estimate.bytes(4), written);
+        let one = estimate.changes[0];
+        let sampled = GifEstimate {
+            changes: vec![one],
+            ..estimate
+        };
+        assert_eq!(sampled.bytes(0), sampled.header + sampled.first + 1);
+        assert_eq!(sampled.bytes(3), sampled.bytes(0) + 3 * one);
     }
 
     #[test]

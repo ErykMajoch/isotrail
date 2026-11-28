@@ -1,9 +1,11 @@
 use clap::{Args, ValueEnum};
+use isotrail_bundle::SceneBundle;
 use isotrail_export::{MAX_GIF_FPS, MAX_MP4_FPS};
 use isotrail_render::{
     Aim, Conditions, DEFAULT_FPS, DEFAULT_ORBIT_DEG, MIN_DRAW_S, Motion, Orbit, Pace, Pacing,
-    Timeline, parse_count, parse_within,
+    Timeline, Walk, parse_count, parse_within,
 };
+use tracing::warn;
 
 use crate::usage;
 
@@ -52,6 +54,14 @@ pub struct AnimationArgs {
     #[arg(long, value_enum, value_name = "distance|time", default_value_t = PaceArg::Distance,
           hide_possible_values = true)]
     pace: PaceArg,
+}
+
+/// Warns when a clip paced by time draws at an even speed, because the
+/// track has no times, unless the scene has `said` so already
+pub fn warn_untimed(motion: &Motion, bundle: &SceneBundle, pacing: Pacing, said: bool) {
+    if motion.pace == Pace::Time && !said && !Walk::paced(bundle, pacing).is_timed() {
+        warn!("the track has no times to pace the route by, so it draws at an even speed");
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
