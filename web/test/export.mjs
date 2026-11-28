@@ -9,23 +9,24 @@
 // through the graphics API the browser uses (Direct3D 12 on Windows). On
 // WebGPU up to 0.01% of the pixels may differ, where the browser's shader
 // compiler rounds differently from isotrail's. --webgl draws on WebGL2 with
-// SwiftShader, compared with native drawing in software, and --webgl-gpu on
-// WebGL2 with the graphics card. WebGL2 has no native twin, so up to 0.5% of
-// the pixels may differ there, as between the goldens of two graphics cards.
+// SwiftShader, compared with native drawing on the browser's own SwiftShader
+// Vulkan driver, and --webgl-gpu on WebGL2 with the graphics card. WebGL2 has
+// no native twin, so up to 0.5% of the pixels may differ there, as between
+// the goldens of two graphics cards.
 // The check prints each count. Finished stills, with their text and as PNG
 // files, are compared with the files isotrail render writes, with the same
 // warnings and caption credit. It also prints how long each read takes, and
 // exits with 1 if any check fails
 
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
+import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { connect, launch, quit, sleepFor } from './browser.mjs';
+import { browserPath, connect, launch, quit, sleepFor } from './browser.mjs';
 import { decodePng } from './png.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -61,9 +62,22 @@ if (!existsSync(join(APP, 'isotrail_web_bg.wasm'))) {
 
 const data = await mkdtemp(join(tmpdir(), 'isotrail-export-'));
 // Chrome and Edge draw through Direct3D on Windows, where isotrail would pick
-// Vulkan. SwiftShader draws in software, so the native side does too
+// Vulkan. SwiftShader draws in software, so the native side does too, on the
+// SwiftShader Vulkan driver the browser ships where there is one. Lavapipe
+// and WARP differ from SwiftShader in about 0.5% of the pixels. The browser's
+// own driver differs in a few dozen
+const swiftshader = SWIFTSHADER ? swiftshaderDriver(BROWSER) : null;
+if (SWIFTSHADER) {
+  console.log(swiftshader
+    ? `     native references drawn on ${swiftshader}`
+    : `     ${BROWSER} ships no SwiftShader Vulkan driver here, so the native references are drawn on the system's software renderer`);
+}
 const env = SWIFTSHADER
-  ? { ...process.env, ISOTRAIL_GPU: 'software' }
+  ? {
+      ...process.env,
+      ISOTRAIL_GPU: 'software',
+      ...(swiftshader && { VK_DRIVER_FILES: swiftshader, VK_ICD_FILENAMES: swiftshader, WGPU_BACKEND: 'vulkan' }),
+    }
   : process.platform === 'win32'
     ? { ...process.env, WGPU_BACKEND: 'dx12' }
     : process.env;
@@ -263,6 +277,19 @@ function compare(rgba, native) {
   if (pixels) console.log(`     ${detail}`);
   return { ok: pixels <= ALLOWED * (rgba.length / 4), detail };
 }
+// The SwiftShader Vulkan driver beside the browser: in its own folder on
+// Linux, and in its newest version folder on Windows
+function swiftshaderDriver(name) {
+  const home = dirname(realpathSync(browserPath(name)));
+  const versions = readdirSync(home, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^\d+(\.\d+)*$/.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  return [home, ...versions.map((version) => join(home, version))]
+    .map((folder) => join(folder, 'vk_swiftshader_icd.json'))
+    .find((file) => existsSync(file)) ?? null;
+}
+
 const within = WEBGL ? '0.5%' : '0.01%';
 const same = `is the native one, within ${within}`;
 const ms = (value) => `${value.toFixed(1)}ms`;
