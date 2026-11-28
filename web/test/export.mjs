@@ -7,12 +7,15 @@
 // web/app/pkg (sh web/build-app.sh) in place of web/pkg. It reads stills and
 // frames in the page and compares them with the ones isotrail draws natively
 // through the graphics API the browser uses (Direct3D 12 on Windows). On
-// WebGPU they must be the same, byte for byte. --webgl draws on WebGL2 with
+// WebGPU up to 0.01% of the pixels may differ, where the browser's shader
+// compiler rounds differently from isotrail's. --webgl draws on WebGL2 with
 // SwiftShader, compared with native drawing in software, and --webgl-gpu on
 // WebGL2 with the graphics card. WebGL2 has no native twin, so up to 0.5% of
-// the pixels may differ there, as between the goldens of two graphics cards
-// (the check prints the count). It also prints how long each read takes,
-// and exits with 1 if any check fails
+// the pixels may differ there, as between the goldens of two graphics cards.
+// The check prints each count. Finished stills, with their text and as PNG
+// files, are compared with the files isotrail render writes, with the same
+// warnings and caption credit. It also prints how long each read takes, and
+// exits with 1 if any check fails
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -31,13 +34,25 @@ const args = process.argv.slice(2);
 const SWIFTSHADER = args.includes('--webgl');
 const WEBGL = SWIFTSHADER || args.includes('--webgl-gpu');
 // The share of pixels that may differ from the native ones
-const ALLOWED = WEBGL ? 0.005 : 0;
+const ALLOWED = WEBGL ? 0.005 : 0.0001;
 const BROWSER = args.find((arg) => !arg.startsWith('--')) ?? 'chrome';
 const TIMEOUT_MS = 60000;
 const VIEWPORT = { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false };
 const SIZE = { width: 640, height: 360 };
 const BACKGROUNDS = { sky: 'sky', flat: '#1e2a33', transparent: 'transparent' };
 const SAMPLED = [0, 75, 150, 225, 299];
+// Finished stills: each case's options, as the page gives them and as flags
+const STILLS = {
+  shapes: { aspect: ['story', 'video', 'portrait', 'feed', 'square', 'wide'] },
+  size: { size: '500x400', scale: 1 },
+  'scale 1': { aspect: ['story'], scale: 1 },
+  'scale 6': { aspect: ['wide'], scale: 6 },
+  transparent: { aspect: ['square'], background: 'transparent' },
+  crowded: { aspect: ['square', 'wide'], scale: 6, stats: 'distance,gain,loss,time,elapsed,high,low,speed,pace' },
+  'no text': { aspect: ['feed'], overlay: 'none' },
+};
+// Fewer pixels than the smallest still above
+const TOO_MANY = 100000;
 
 if (!existsSync(join(APP, 'isotrail_web_bg.wasm'))) {
   console.error('web/app/pkg has no renderer: build it first with sh web/build-app.sh');
@@ -52,13 +67,22 @@ const env = SWIFTSHADER
   : process.platform === 'win32'
     ? { ...process.env, WGPU_BACKEND: 'dx12' }
     : process.env;
-const cargo = (what, list) => {
-  const run = spawnSync('cargo', ['run', '--quiet', ...list], { cwd: ROOT, stdio: 'inherit', env });
+const cargo = (what, list, capture = false) => {
+  const run = spawnSync('cargo', ['run', '--quiet', ...list], {
+    cwd: ROOT,
+    stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+    encoding: 'utf8',
+    env,
+  });
   if (run.status !== 0) {
+    if (capture) console.error(run.stderr);
     console.error(`could not ${what} with cargo`);
     process.exit(1);
   }
+  return run;
 };
+const flags = (options) =>
+  Object.entries(options).flatMap(([name, value]) => [`--${name}`, Array.isArray(value) ? value.join(',') : String(value)]);
 cargo('make the test bundles', ['-p', 'isotrail-testkit', '--example', 'web_check_bundles', '--', data]);
 for (const [name, background] of Object.entries(BACKGROUNDS)) {
   cargo(`render the ${name} still`, [
@@ -66,6 +90,22 @@ for (const [name, background] of Object.entries(BACKGROUNDS)) {
     '--size', `${SIZE.width}x${SIZE.height}`, '--scale', '1', '--overlay', 'none',
     '--background', background, '--quiet',
   ]);
+}
+// What the tool wrote for each case: its files, by the part of the name the
+// page gets, its warnings and its caption credit
+const natives = {};
+for (const [name, options] of Object.entries(STILLS)) {
+  const stem = name.replaceAll(' ', '-');
+  const run = cargo(`render the ${name} stills`, [
+    '-p', 'isotrail-cli', '--', 'render', join(data, 'hike.itb'), '-o', join(data, 'stills', `${stem}.png`),
+    ...flags(options), '--json',
+  ], true);
+  const report = JSON.parse(run.stdout);
+  natives[name] = {
+    files: report.files.map((file) => file.path),
+    caption: report.caption_credit ?? undefined,
+    warnings: run.stderr.split(/\r?\n/).filter((line) => line.includes('WARN')).map((line) => line.replace(/^.*WARN\s+/, '')),
+  };
 }
 cargo('render the animation frames', [
   '-p', 'isotrail-export', '--example', 'clip_frames', '--',
@@ -139,6 +179,26 @@ window.overlap = async () => {
   clip.free();
   return { second, after };
 };
+window.stills = async (options, maxPixels) => {
+  let stills;
+  try {
+    stills = viewer.stills(JSON.stringify(options), undefined, undefined, maxPixels);
+  } catch (error) {
+    return { error: error.reason + ': ' + error.message };
+  }
+  const files = [];
+  const times = [];
+  for (;;) {
+    const start = performance.now();
+    const png = await stills.next();
+    if (!png) break;
+    times.push(performance.now() - start);
+    files.push(base64(png));
+  }
+  const made = { names: stills.names, warnings: stills.warnings, caption: stills.caption, files, times };
+  stills.free();
+  return made;
+};
 window.tooLarge = () => {
   try { viewer.still(100000, 10).free(); return ''; } catch (error) { return error.reason + ': ' + error.message; }
 };
@@ -200,10 +260,11 @@ function compare(rgba, native) {
     if (rgba[i] !== native[i] || rgba[i + 1] !== native[i + 1] || rgba[i + 2] !== native[i + 2] || rgba[i + 3] !== native[i + 3]) pixels++;
   }
   const detail = `${pixels} of ${rgba.length / 4} pixels differ`;
-  if (pixels && ALLOWED) console.log(`     ${detail}`);
+  if (pixels) console.log(`     ${detail}`);
   return { ok: pixels <= ALLOWED * (rgba.length / 4), detail };
 }
-const same = ALLOWED ? 'is the native one, within 0.5%' : 'is the native one';
+const within = WEBGL ? '0.5%' : '0.01%';
+const same = `is the native one, within ${within}`;
 const ms = (value) => `${value.toFixed(1)}ms`;
 const quantile = (sorted, share) => sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))];
 
@@ -234,6 +295,36 @@ try {
     console.log(`     ${name} still: drawn in ${ms(still.draw)}, read in ${ms(still.read)}`);
   }
   check('a still too large for the GPU is refused', (await cdp.evaluate('tooLarge()')).startsWith('gpu: '));
+
+  const PLENTY = 2 ** 26;
+  for (const [name, options] of Object.entries(STILLS)) {
+    const made = await cdp.evaluate(`stills(${JSON.stringify(options)}, ${PLENTY})`);
+    const native = natives[name];
+    if (made.error) {
+      check(`the ${name} stills are made in the browser`, false, made.error);
+      continue;
+    }
+    const several = made.names.length > 1;
+    const stem = name.replaceAll(' ', '-');
+    const expected = made.names.map((part) => join(data, 'stills', several ? `${stem}-${part}.png` : `${stem}.png`));
+    check(`the ${name} stills are named as the tool names them`, JSON.stringify(expected) === JSON.stringify(native.files), `${made.names}`);
+    for (const [at, file] of native.files.entries()) {
+      const png = Buffer.from(made.files[at] ?? '', 'base64');
+      const wrote = await readFile(file);
+      const label = `the ${name} still ${several ? `${made.names[at]} ` : ''}from the browser`;
+      const { ok, detail } = png.equals(wrote) ? { ok: true } : compare(decodePng(png).rgba, decodePng(wrote).rgba);
+      check(`${label} is the tool's file, within ${within}`, ok, detail);
+    }
+    check(`the ${name} stills warn as the tool does`, JSON.stringify(made.warnings) === JSON.stringify(native.warnings), `${JSON.stringify(made.warnings)} against ${JSON.stringify(native.warnings)}`);
+    check(`the ${name} stills give the tool's caption credit`, made.caption === native.caption, `${made.caption} against ${native.caption}`);
+    console.log(`     ${name}: ${made.times.map(ms).join(', ')}`);
+  }
+  const refused = await cdp.evaluate(`stills(${JSON.stringify(STILLS.shapes)}, ${TOO_MANY})`);
+  check('a still over the limit given is refused', refused.error?.startsWith('memory: '), JSON.stringify(refused));
+  const bad = await cdp.evaluate(`stills({ scale: 7 }, ${PLENTY})`);
+  check('options the tool refuses are refused with its message', bad.error?.startsWith('usage: ') && bad.error.includes('--scale'), JSON.stringify(bad));
+  const after = await cdp.evaluate(`stills(${JSON.stringify(STILLS['scale 6'])}, ${PLENTY})`);
+  check('stills are made after a refusal', after.files?.length === 1, JSON.stringify(after.error));
 
   await cdp.evaluate(`openHike('timed.itb', ${backend})`);
   const clip = await cdp.evaluate(`clip(${JSON.stringify(SAMPLED)})`);

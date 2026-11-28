@@ -954,6 +954,19 @@ class IsotrailHike extends HTMLElement {
     this.#resetView();
   }
 
+  // The stills `isotrail render` writes, drawn by this element's renderer
+  // when its runtime was built with them. Takes the options as JSON, the
+  // text of a palette and a theme file, and the most pixels a still may have
+  stills(options, palette, theme, maxPixels) {
+    const viewer = this.#viewer;
+    if (!viewer?.stills) {
+      const error = new Error(viewer ? 'this runtime draws no stills' : 'the diorama is not shown yet');
+      error.reason = 'runtime';
+      throw error;
+    }
+    return viewer.stills(options, palette, theme, maxPixels);
+  }
+
   // Downloads the renderer and the scene now, whatever load says, or tries
   // again after a failure
   load() {

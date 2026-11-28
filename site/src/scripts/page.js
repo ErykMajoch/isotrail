@@ -3,10 +3,12 @@
 // element. The controls below it change the diorama as they change
 //
 // The browser checks read and drive the page through `window.__scenes`,
-// `window.__scene` and `window.__controls`. They may set `window.__options`
+// `window.__scene`, `window.__controls` and `window.__stills`. They may set
+// `window.__options`
 // to options added to every build, `window.__servers` to their own Overpass
-// servers, `window.__skip` to the names of built-in ones to leave out and
-// `window.__recycle` to the worker memory a build may leave behind
+// servers, `window.__skip` to the names of built-in ones to leave out,
+// `window.__recycle` to the worker memory a build may leave behind and
+// `window.__maxPixels` to the most pixels a still may have
 
 import {
   ADJUST, CAMERA, Control, FIRST, GROUPS, LEFT_OUT, OPTIONS, REBUILD, SHAPES, label, place, route, serverBoxes,
@@ -54,6 +56,12 @@ const NOT_KEPT = [...CAMERA, 'theme'];
 // The scene worker's WebAssembly memory never shrinks, so a worker that
 // grew past this for a large route is replaced by a fresh one
 const RECYCLE_BYTES = 96 * 1024 * 1024;
+// The most pixels a still may have. A still is held in memory three times
+// over while it is finished, so phones and small devices get less
+const MAX_PIXELS = 2 ** 25;
+const MAX_PIXELS_SMALL = 2 ** 23;
+// Options that only build or change the scene, which a still is drawn from
+const SCENE_ONLY = [...REBUILD, 'season', 'no-weather'];
 
 let build;
 let last;
@@ -64,12 +72,18 @@ let step;
 let current;
 let shownUrl;
 let paletteFile;
+let themeFile;
 let themeUrl;
+let showing = 'live';
+let lastShapes;
+let previews = 0;
+let stillUrl;
 let adjusting = 0;
 let work = Promise.resolve();
 
 window.__scenes = scenes;
 window.__scene = { state: 'idle', events: [] };
+window.__stills = { previews: 0, saved: [] };
 
 // A message as a sentence, keeping the case of a file name that starts it
 function sentence(text, name) {
@@ -206,6 +220,11 @@ function queue(job) {
 async function changed(control) {
   const { name } = control;
   control.say();
+  if (name === 'aspect' && control.value === 'none') {
+    control.value = lastShapes;
+    control.say('tick at least one shape');
+    return;
+  }
   const value = control.value;
   const typed = ['number', 'text', 'time', 'colour'].includes(control.element.dataset.kind);
   if (typed && value !== undefined) {
@@ -236,18 +255,26 @@ async function apply(name) {
     case 'rebuild':
       await refresh();
       break;
+    case 'still':
+      if (name === 'size') setLive('aspect');
+      break;
     default:
       setLive(name);
   }
+  if (['aspect', 'size'].includes(name)) nameDownload();
+  await preview();
 }
 
 // An attribute of <isotrail-hike>, removed at the default
 function setLive(name) {
   const value = valueOf(name);
   if (name === 'aspect') {
-    const shape = value ?? controls.get('aspect').default;
+    const [width, height] = sizes()[0] ?? [];
+    const shape = width ? `${width}:${height}` : shapes()[0];
     hike.setAttribute('aspect', shape);
-    $('frame').style.setProperty('--shape', SHAPES[shape] ?? SHAPES.wide);
+    $('frame').style.setProperty('--shape', width ? `${width} / ${height}` : SHAPES[shape] ?? SHAPES.wide);
+    for (const { box } of controls.get('aspect').inputs) box.disabled = Boolean(width);
+    lastShapes = value;
     return;
   }
   const text = name === 'palette' && value === PALETTE_FILE ? paletteFile?.text : value;
@@ -266,6 +293,185 @@ hike.addEventListener('isotrail-view', ({ detail }) => {
     const control = controls.get(name);
     control.value = detail[name];
     control.say();
+  }
+});
+
+// --- Stills
+
+// The shapes ticked, in the order the tool lists them
+function shapes() {
+  return (valueOf('aspect') ?? controls.get('aspect').default).split(',');
+}
+
+// The sizes typed in place of the shapes, as [width, height], or none
+function sizes() {
+  const typed = valueOf('size');
+  if (!typed) return [];
+  const read = typed.split(',').map((size) => /^\s*(\d+)\s*[x×]\s*(\d+)\s*$/i.exec(size)?.slice(1, 3).map(Number));
+  return read.every(Boolean) ? read : [];
+}
+
+// The settings a still is drawn with, as `isotrail render` takes them. The
+// scene is already built and changed, so its options are left out. `first`
+// keeps only the first shape or size
+function stillOptions(first) {
+  const options = {};
+  for (const [name, control] of controls) {
+    const value = control.value;
+    if (value === undefined || SCENE_ONLY.includes(name) || name === 'aspect') continue;
+    options[name] = value;
+  }
+  if (options.size) {
+    if (first) options.size = options.size.split(',')[0];
+  } else {
+    options.aspect = first ? shapes().slice(0, 1) : shapes();
+  }
+  if (options.palette === PALETTE_FILE) options.palette = paletteFile.name;
+  if (themeFile) options.theme = themeFile.name;
+  return options;
+}
+
+function maxPixels() {
+  if (window.__maxPixels) return window.__maxPixels;
+  const small = matchMedia('(pointer: coarse)').matches || (navigator.deviceMemory ?? 8) <= 4;
+  return small ? MAX_PIXELS_SMALL : MAX_PIXELS;
+}
+
+// The stills for these settings, drawn by the diorama's own renderer
+async function stills(options) {
+  await hike.ready;
+  window.__stills.options = options;
+  return hike.stills(JSON.stringify(options), paletteFile?.text, themeFile?.text, maxPixels());
+}
+
+// What the tool would warn about, and the credit for a caption, under the
+// download button
+function said(job) {
+  const list = $('still-notes');
+  list.replaceChildren(...job.warnings.map((warning) => Object.assign(document.createElement('li'), { textContent: sentence(warning) })));
+  list.hidden = job.warnings.length === 0;
+  $('caption-text').textContent = job.caption ?? '';
+  $('caption').hidden = !job.caption;
+  window.__stills.warnings = job.warnings;
+  window.__stills.caption = job.caption;
+}
+
+function stillProblem(error) {
+  const problem = $('still-problem');
+  problem.textContent = error ? sentence(error.message) : '';
+  problem.hidden = !error;
+  window.__stills.problem = error ? { reason: error.reason, message: error.message } : undefined;
+}
+
+// The finished still of the first shape, in place of the live view while the
+// switch says so
+async function preview() {
+  if (showing !== 'still' || !current) return;
+  const ticket = ++previews;
+  $('frame').dataset.drawing = '';
+  try {
+    const job = await stills(stillOptions(true));
+    let png;
+    try {
+      png = await job.next();
+      if (ticket === previews) said(job);
+    } finally {
+      job.free();
+    }
+    if (ticket !== previews) return;
+    const old = stillUrl;
+    stillUrl = URL.createObjectURL(new Blob([png], { type: 'image/png' }));
+    $('still').src = stillUrl;
+    $('still').hidden = false;
+    $('still-failed').hidden = true;
+    if (old) URL.revokeObjectURL(old);
+    stillProblem();
+    window.__stills.previews++;
+  } catch (error) {
+    if (ticket !== previews) return;
+    $('still').hidden = true;
+    $('still-failed').textContent = sentence(error.message);
+    $('still-failed').hidden = false;
+    stillProblem(error);
+  } finally {
+    if (ticket === previews) delete $('frame').dataset.drawing;
+  }
+}
+
+function showStill(mode) {
+  showing = mode;
+  $('frame').dataset.showing = mode;
+  if (mode === 'live') {
+    previews++;
+    $('still').hidden = true;
+    $('still-failed').hidden = true;
+  }
+  announce(mode === 'still' ? 'Showing the still with its text.' : 'Showing the live diorama.');
+}
+
+for (const input of document.querySelectorAll('input[name="showing"]')) {
+  input.addEventListener('change', () => {
+    if (!input.checked) return;
+    showStill(input.value);
+    queue(preview);
+  });
+}
+
+function nameDownload() {
+  const count = sizes().length || shapes().length;
+  $('download-png').textContent = count > 1 ? `Download the ${count} PNGs` : 'Download the PNG';
+}
+
+// Each still saved as a file, named as the tool names them
+async function downloadStills() {
+  const button = $('download-png');
+  button.disabled = true;
+  stillProblem();
+  announce('Drawing the PNG…');
+  const stem = current.meta.download.replace(/\.itb$/, '');
+  const saved = [];
+  try {
+    const job = await stills(stillOptions(false));
+    try {
+      const several = job.names.length > 1;
+      for (const part of job.names) {
+        const png = await job.next();
+        const name = several ? `${stem}-${part}.png` : `${stem}.png`;
+        saveFile(png, name);
+        const digest = await crypto.subtle.digest('SHA-256', png);
+        saved.push({ name, bytes: png.length, sha256: [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('') });
+      }
+      said(job);
+    } finally {
+      job.free();
+    }
+    announce(saved.length > 1 ? `Saved ${saved.length} PNG files.` : `Saved ${saved[0].name}.`);
+  } catch (error) {
+    stillProblem(error);
+    announce(sentence(error.message));
+  } finally {
+    window.__stills.saved = saved;
+    button.disabled = false;
+  }
+}
+
+function saveFile(bytes, name) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+  const link = Object.assign(document.createElement('a'), { href: url, download: name, hidden: true });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+$('download-png').addEventListener('click', () => queue(downloadStills));
+$('caption-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('caption-text').textContent);
+    announce('The credit is copied.');
+  } catch {
+    getSelection().selectAllChildren($('caption-text'));
+    announce('The credit is selected. Copy it from there.');
   }
 });
 
@@ -326,6 +532,7 @@ async function showAdjusted(fresh) {
   if (ticket !== adjusting) return;
   hideError();
   swap(bytes, fresh);
+  await preview();
 }
 
 function same(a, b) {
@@ -363,6 +570,7 @@ function show({ name, download, gpx, notes = [] }) {
     $('gpx').download = gpx.split('/').pop();
   }
   $('after').hidden = false;
+  $('showing').hidden = false;
   $('controls').hidden = false;
   $('workspace').classList.add('shown');
   // On a small screen or with large text, the choices can push it out of view
@@ -569,6 +777,7 @@ async function choosePalette(file) {
   option.textContent = file.name;
   list.value = PALETTE_FILE;
   setLive('palette');
+  await preview();
 }
 
 
@@ -583,7 +792,9 @@ async function chooseTheme(file) {
     control.say(error.message);
     return;
   }
+  themeFile = { name: file.name, text };
   setTheme(URL.createObjectURL(new Blob([text], { type: 'text/plain' })));
+  await preview();
 }
 
 // The element keeps each address it read, so every file gets a fresh one
@@ -598,7 +809,9 @@ function setTheme(url) {
 
 $('theme-remove').addEventListener('click', () => {
   controls.get('theme').value = undefined;
+  themeFile = undefined;
   setTheme(undefined);
+  queue(preview);
 });
 
 // --- Map data servers
@@ -633,10 +846,13 @@ async function resetAll() {
   }
   paletteFile = undefined;
   controls.get('palette').input.querySelector(`option[value="${PALETTE_FILE}"]`)?.remove();
+  themeFile = undefined;
   setTheme(undefined);
   for (const { box } of servers.boxes) box.checked = true;
   servers.problem.hidden = true;
   for (const [name] of controls) if (['live', 'camera'].includes(route(name))) setLive(name);
+  setLive('aspect');
+  nameDownload();
   hike.reset();
   save();
   $('kept').hidden = true;
@@ -696,6 +912,8 @@ async function restore() {
   }
   for (const { box } of servers.boxes) box.checked = !skip.includes(box.value);
   for (const name of back) if (route(name) === 'live') setLive(name);
+  if (back.includes('size')) setLive('aspect');
+  nameDownload();
   save();
   const names = [...controls.keys()].filter((name) => back.includes(name)).map(label);
   if (unticked().length) names.push('Map data servers');
@@ -738,6 +956,7 @@ controls.get('theme').input.addEventListener('change', () => {
   if (file) queue(() => chooseTheme(file));
 });
 for (const name of FIRST) if (route(name) === 'live') setLive(name);
+nameDownload();
 queue(restore);
 
 window.__controls = {

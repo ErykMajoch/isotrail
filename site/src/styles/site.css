@@ -57,6 +57,7 @@ a:focus-visible,
 summary:focus-visible,
 .controls input:focus-visible,
 .controls select:focus-visible,
+.showing input:focus-visible,
 .controls input[type='time']:focus,
 .drop:has(input:focus-visible) {
   outline: 3px solid var(--focus);
@@ -257,6 +258,58 @@ isotrail-hike {
   height: 100%;
 }
 
+/* The live view or the finished still, with its text, in the same place */
+.showing {
+  display: flex;
+  justify-content: center;
+  gap: 0.25rem;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  border: 0;
+}
+
+.showing label {
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.showing label:has(input:checked) {
+  border-color: var(--muted);
+  font-weight: 600;
+}
+
+.still,
+.still-failed {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.still {
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: var(--slate);
+}
+
+.still-failed {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 1rem;
+  box-sizing: border-box;
+  background: var(--slate);
+  color: #c9d3d8;
+  text-align: center;
+}
+
+.frame[data-drawing] .still {
+  opacity: 0.7;
+}
+
 /* Once a hike shows on a narrow screen, the diorama stays at the top while
    the controls scroll under it */
 .workspace.shown .stage {
@@ -277,7 +330,7 @@ isotrail-hike {
 }
 
 html:has(.workspace.shown) {
-  scroll-padding-top: calc(40svh + 1.5rem);
+  scroll-padding-top: calc(40svh + 4rem);
 }
 
 .kept {
@@ -305,8 +358,28 @@ html:has(.workspace.shown) {
 
 .files {
   display: flex;
-  gap: 1.5rem;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
   flex-wrap: wrap;
+}
+
+.caption .hint {
+  display: block;
+}
+
+.caption button {
+  padding: 0.2rem 0.6rem;
+  margin-left: 0.25rem;
+}
+
+.control .pair {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.control .pair select {
+  width: auto;
 }
 
 .controls {

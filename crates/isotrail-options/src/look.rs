@@ -4,16 +4,12 @@ use chrono::NaiveTime;
 use clap::{Args, ValueEnum};
 use isotrail_render::{
     BLOCK_HEIGHT_RANGE, Background, DEFAULT_OCCLUSION, DEFAULT_PALETTE, DEFAULT_SOFT_SHADOWS,
-    GodRays, Mesher, MesherKind, OCCLUSION_RANGE, Palette, SOFT_SHADOWS_RANGE, Terrain,
-    VoxelMesher, parse_within,
+    GodRays, Look, Mesher, MesherKind, OCCLUSION_RANGE, Palette, SOFT_SHADOWS_RANGE, Terrain,
+    Theme, VoxelMesher, parse_within,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use isotrail_render::{Look, Theme};
 use tracing::warn;
 
-use crate::Typed;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::usage;
+use crate::{Typed, usage};
 
 /// How the diorama looks, for `render` and `embed`
 #[derive(Debug, Args)]
@@ -91,14 +87,31 @@ impl LookArgs {
     /// The look these flags ask for, over `theme`'s
     #[cfg(not(target_arch = "wasm32"))]
     pub fn look(&self, theme: &Theme) -> anyhow::Result<Look> {
-        Ok(Look {
-            palette: read_palette(&self.palette)?,
+        Ok(self.look_with(theme, read_palette(&self.palette)?))
+    }
+
+    /// The look these flags ask for, over `theme`'s, with `palette` for the
+    /// one `--palette` names
+    pub fn look_with(&self, theme: &Theme, palette: Option<Palette>) -> Look {
+        Look {
+            palette,
             background: self.background,
             occlusion: self.occlusion,
             soft_shadows: self.soft_shadows,
             god_rays: self.god_rays.into(),
             ..theme.look()
-        })
+        }
+    }
+
+    /// The palette `--palette` names, with `file` holding the text of a .hex
+    /// file it names
+    pub fn palette_with(&self, file: Option<&str>) -> anyhow::Result<Option<Palette>> {
+        let Some(path) = self.palette_file() else {
+            return Ok(Palette::builtin(&self.palette));
+        };
+        let name = path.display().to_string();
+        let text = file.ok_or_else(|| usage(format!("the palette {name} wasn't given")))?;
+        palette_from_text(&name, text).map(Some)
     }
 
     pub fn mesher(&self, typed: &Typed, terrain: Terrain) -> Box<dyn Mesher> {

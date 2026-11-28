@@ -6,21 +6,27 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::Interest;
 use tracing::{Event, Level, Metadata, Subscriber};
 
-/// Where the warnings about the track itself come from, which the command
-/// line prints as it reads and builds
-const FROM: [&str; 2] = ["isotrail_track", "isotrail_geo::scene"];
-
-/// Runs `work` and gives back what it warned about the track, in order and
-/// each once
-pub(crate) fn heard_while<T>(work: impl FnOnce() -> T) -> (T, Vec<String>) {
-    let notes = Notes::default();
+/// Runs `work` and gives back the warnings it logged from the modules `from`
+/// names, as the command line would print them, in order and each once
+pub fn heard_while<T>(from: &'static [&'static str], work: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let notes = Notes {
+        from,
+        heard: Arc::default(),
+    };
     let result = tracing::subscriber::with_default(notes.clone(), work);
-    let heard = notes.0.lock().map(|kept| kept.clone()).unwrap_or_default();
+    let heard = notes
+        .heard
+        .lock()
+        .map(|kept| kept.clone())
+        .unwrap_or_default();
     (result, heard)
 }
 
-#[derive(Clone, Default)]
-struct Notes(Arc<Mutex<Vec<String>>>);
+#[derive(Clone)]
+struct Notes {
+    from: &'static [&'static str],
+    heard: Arc<Mutex<Vec<String>>>,
+}
 
 impl Subscriber for Notes {
     fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
@@ -30,7 +36,10 @@ impl Subscriber for Notes {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         metadata.is_event()
             && *metadata.level() <= Level::WARN
-            && FROM.iter().any(|from| metadata.target().starts_with(from))
+            && self
+                .from
+                .iter()
+                .any(|from| metadata.target().starts_with(from))
     }
 
     fn new_span(&self, _: &Attributes<'_>) -> Id {
@@ -44,7 +53,7 @@ impl Subscriber for Notes {
     fn event(&self, event: &Event<'_>) {
         let mut message = Message::default();
         event.record(&mut message);
-        if let Ok(mut kept) = self.0.lock()
+        if let Ok(mut kept) = self.heard.lock()
             && !message.0.is_empty()
             && !kept.contains(&message.0)
         {

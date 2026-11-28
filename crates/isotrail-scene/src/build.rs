@@ -10,10 +10,9 @@ use isotrail_geo::{
     Warning, origin, plan, prepare,
 };
 use isotrail_options::data::distance_text;
-use isotrail_options::plain;
+use isotrail_options::{heard_while, plain};
 use isotrail_track::{GpxReader, Track, TrackReader, media_kind};
 
-use crate::notes::heard_while;
 use crate::page::read_options;
 use crate::{SERVER_NAMES, map_data_servers, server_name};
 
@@ -26,6 +25,9 @@ pub const MAX_MAP_DATA_KM2: f64 = 1000.0;
 /// command line
 pub const MAP_DATA_BUSY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
 
+/// Where the warnings about the track itself come from, which the command
+/// line prints as it reads and builds
+const TRACK: &[&str] = &["isotrail_track", "isotrail_geo::scene"];
 const WITHOUT_MAP_DATA: &str = "build the diorama without lakes, woods and paths";
 const WAYS_OUT: &str = "try again later, or build the diorama without lakes, woods and paths";
 
@@ -155,7 +157,8 @@ impl Builder {
             ));
         }
         let render = read_options(options)?;
-        let (track, read_notes) = heard_while(|| GpxReader.parse(gpx).and_then(Track::clean));
+        let (track, read_notes) =
+            heard_while(TRACK, || GpxReader.parse(gpx).and_then(Track::clean));
         let track = track.map_err(|error| {
             Failure::new("input", format!("can't read {shown}: {}", chain(&error)))
         })?;
@@ -355,7 +358,7 @@ impl Builder {
             map_data: &self.replay,
             waits: false,
         };
-        let (built, built_notes) = heard_while(|| {
+        let (built, built_notes) = heard_while(TRACK, || {
             prepare(
                 &self.track,
                 &self.file_title,

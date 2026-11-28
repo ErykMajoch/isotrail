@@ -68,17 +68,32 @@ import '../styles/site.css';
   <div class="workspace" id="workspace">
     <div class="stage">
       <section class="view" aria-label="Diorama">
-        <div class="frame" id="frame">
+        <fieldset class="showing" id="showing" hidden>
+          <legend class="visually-hidden">Show</legend>
+          <label><input type="radio" name="showing" value="live" checked> Live diorama</label>
+          <label><input type="radio" name="showing" value="still"> Still with its text</label>
+        </fieldset>
+        <div class="frame" id="frame" data-showing="live">
           <p class="empty" id="empty">Your diorama shows here once you choose a hike.</p>
           <isotrail-hike id="hike" aspect="wide" autoplay hidden></isotrail-hike>
+          <img class="still" id="still" alt="The still, as the PNG shows it" hidden>
+          <p class="still-failed" id="still-failed" hidden></p>
         </div>
       </section>
       <div class="after" id="after" hidden>
         <p class="shown" id="shown"></p>
         <ul class="notes" id="notes" aria-label="Notes on this scene"></ul>
         <p class="files">
+          <button type="button" id="download-png">Download the PNG</button>
           <a id="download">Download the scene file</a>
           <a id="gpx" hidden>Download the sample's GPX file</a>
+        </p>
+        <p class="problem" id="still-problem" role="alert" hidden></p>
+        <ul class="notes" id="still-notes" aria-label="Notes on the PNG" hidden></ul>
+        <p class="caption" id="caption" hidden>
+          Credit for the caption: <span id="caption-text"></span>
+          <button type="button" id="caption-copy">Copy the credit</button>
+          <span class="hint">The PNG leaves out the data credit, so give it with your post.</span>
         </p>
         <p class="note">Drag to turn the diorama. Hold Ctrl and scroll, or pinch, to zoom. Press play to watch the route draw itself.</p>
       </div>

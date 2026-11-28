@@ -199,6 +199,27 @@ async function picture() {
 
 // Sets a control as a visitor would, and waits for it to show
 const set = (name, value) => cdp.evaluate(`window.__controls.set(${JSON.stringify(name)}, ${JSON.stringify(value)})`);
+
+// Shows the live diorama or the still, as the switch above it does
+async function showing(mode) {
+  await cdp.evaluate(`(() => {
+    const input = document.querySelector('input[name="showing"][value="${mode}"]');
+    input.checked = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await cdp.evaluate('window.__controls.settled()');
+}
+
+// Presses the PNG download and waits for it to finish
+async function downloadPngs() {
+  await cdp.evaluate("document.getElementById('download-png').click()");
+  await cdp.evaluate('window.__controls.settled()');
+  return cdp.evaluate('window.__stills');
+}
+
+// A PNG file's width and height, from its header
+const pngSize = (bytes) => bytes && bytes.length > 24 ? `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}` : 'none';
+const sha256 = (bytes) => bytes ? createHash('sha256').update(bytes).digest('hex') : 'none';
 const shownScene = async () => Buffer.from(await cdp.evaluate(`(() => {
   const bytes = window.__scene.shown ?? new Uint8Array();
   let text = '';
@@ -246,6 +267,10 @@ const TRIES = {
   times: { value: 'none' },
   'trim-start': { value: '300m', with: { 'no-map-data': true, 'no-weather': true } },
   'trim-end': { value: '300m', with: { 'no-map-data': true, 'no-weather': true } },
+  scale: { value: 6, still: true },
+  size: { value: '640x480' },
+  'safe-area': { value: '20', still: true },
+  background: { value: '#ff0000' },
 };
 const REBUILDS = ['detail', 'no-map-data', 'padding', 'footprint', 'times', 'trim-start', 'trim-end'];
 
@@ -491,6 +516,8 @@ try {
       if (!tried) continue;
       await cdp.evaluate('window.__controls.reset()');
       for (const [other, value] of Object.entries(tried.with ?? {})) await set(other, value);
+      // Shown only in the still
+      if (tried.still) await showing('still');
       const before = await picture();
       const sceneBefore = await shownScene();
       const seen = services_asked().length;
@@ -510,6 +537,7 @@ try {
       } else {
         check(`control ${name}: with no request`, rebuilt === 0, `${rebuilt} requests`);
       }
+      if (tried.still) await showing('live');
     }
   };
   check('controls: those that build again are controls', REBUILDS.every((name) => placed.shown.includes(name)));
@@ -567,6 +595,65 @@ try {
   check('theme file: a good one is used', (await picture()) !== firstPicture && (await cdp.evaluate("window.__controls.problem('theme')")) === '');
   await cdp.evaluate('window.__controls.reset()');
   check('files: reset leaves neither', (await picture()) === firstPicture);
+
+  // The still, with its text, in place of the live view, and its PNG files
+  await showing('still');
+  const stillPicture = await picture();
+  check('still: shown in place of the live view', stillPicture !== firstPicture &&
+    await cdp.evaluate("!document.getElementById('still').hidden && window.__stills.previews > 0"));
+  await shot('10-still');
+  const saves = async (names) => {
+    for (const name of names) await rm(join(downloads, name), { force: true });
+    const stills = await downloadPngs();
+    const files = [];
+    for (const name of names) files.push(await downloaded(name));
+    return { stills, files };
+  };
+  const one = await saves(['walk.png']);
+  check('png: one file named after the GPX file, as the tool names it', pngSize(one.files[0]) === '1920x1080' &&
+    one.stills.saved.length === 1 && sha256(one.files[0]) === one.stills.saved[0].sha256, `${pngSize(one.files[0])}, ${JSON.stringify(one.stills.saved)}`);
+  check('png: it is the still shown', await cdp.evaluate(`fetch(document.getElementById('still').src).then((r) => r.arrayBuffer()).then((b) => b.byteLength)`) === one.files[0]?.length);
+  await set('aspect', 'story,wide');
+  check('png: the button says how many files', (await cdp.evaluate("document.getElementById('download-png').textContent")) === 'Download the 2 PNGs');
+  check('png: the frame shows the first shape', (await cdp.evaluate("document.getElementById('hike').getAttribute('aspect')")) === 'story');
+  const two = await saves(['walk-story.png', 'walk-wide.png']);
+  check('png: one file per shape, named as the tool names them',
+    pngSize(two.files[0]) === '1080x1920' && pngSize(two.files[1]) === '1920x1080' &&
+    two.files.every((file, at) => sha256(file) === two.stills.saved[at]?.sha256), JSON.stringify(two.stills.saved));
+  await set('size', '600x450,960x540');
+  check('png: sizes take the place of the shapes', await cdp.evaluate(`(() => {
+    const boxes = [...document.querySelectorAll('[data-option="aspect"] input')];
+    return boxes.every((box) => box.disabled) && document.getElementById('hike').getAttribute('aspect') === '600:450';
+  })()`));
+  const sized = await saves(['walk-600x450.png', 'walk-960x540.png']);
+  check('png: one file per size', pngSize(sized.files[0]) === '600x450' && pngSize(sized.files[1]) === '960x540', JSON.stringify(sized.stills.saved));
+  await cdp.evaluate('window.__controls.reset()');
+  await set('aspect', 'story');
+  await set('scale', 12);
+  const crowded = await cdp.evaluate(`({
+    notes: [...document.querySelectorAll('#still-notes li')].map((li) => li.textContent),
+    caption: document.getElementById('caption').hidden ? '' : document.getElementById('caption-text').textContent,
+  })`);
+  check('png: text that doesn\'t fit is said as the tool says it',
+    crowded.notes.length === 1 && crowded.notes[0].startsWith("The text didn't fit the story image at --scale 12, so it has"), crowded.notes.join(' | '));
+  check('png: a credit left out is given for the caption', crowded.caption.startsWith('©'), crowded.caption);
+  await set('scale', 7);
+  check('png: a scale that doesn\'t divide the image gets the tool\'s message',
+    (await cdp.evaluate("document.getElementById('still-problem').textContent")).includes('--scale 7'),
+    await cdp.evaluate("document.getElementById('still-problem').textContent"));
+  await cdp.evaluate('window.__controls.reset()');
+  await cdp.evaluate('window.__maxPixels = 1000000');
+  const refused = await saves([]);
+  check('png: a still too large for the device is refused, and says why',
+    refused.stills.problem?.reason === 'memory' && refused.stills.saved.length === 0 &&
+    (await cdp.evaluate("document.getElementById('still-problem').textContent")).includes('more than this device can hold'),
+    JSON.stringify(refused.stills.problem));
+  await cdp.evaluate('delete window.__maxPixels');
+  const after = await saves(['walk.png']);
+  check('png: the page goes on after a refusal', pngSize(after.files[0]) === '1920x1080' &&
+    (await cdp.evaluate("document.getElementById('still-problem').hidden")));
+  await showing('live');
+  check('still: the switch gives the live view back', (await picture()) === firstPicture);
 
   // A sample changed without a download, and servers left out
   const { 'overpass-url': _ours, ...builtIn } = OPTIONS;
