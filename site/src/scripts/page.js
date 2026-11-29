@@ -578,12 +578,14 @@ function bytesText(bytes) {
 }
 
 // Resolves in a later task: a message isn't slowed down in a hidden tab, as
-// a timer or an animation frame is
+// a timer or an animation frame is. One channel serves every wait
+const pauses = new MessageChannel();
+const waiting = [];
+pauses.port1.onmessage = () => waiting.shift()?.();
 function nextTask() {
   return new Promise((resolve) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = resolve;
-    channel.port2.postMessage(undefined);
+    waiting.push(resolve);
+    pauses.port2.postMessage(undefined);
   });
 }
 

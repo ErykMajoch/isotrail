@@ -303,11 +303,13 @@ window.stills = async (options, maxPixels, palette, theme) => {
   stills.free();
   return made;
 };
-// The next task, as the page's GIF loop waits for it
+// The next task, as the page's GIF loop waits for it, through one channel
+const pauses = new MessageChannel();
+const waiting = [];
+pauses.port1.onmessage = () => waiting.shift()?.();
 const nextTask = () => new Promise((resolve) => {
-  const channel = new MessageChannel();
-  channel.port1.onmessage = resolve;
-  channel.port2.postMessage(undefined);
+  waiting.push(resolve);
+  pauses.port2.postMessage(undefined);
 });
 // Makes the GIFs as the page does and sends each to the server as \`upload\`
 // with the part of its name
@@ -336,12 +338,15 @@ window.gifs = async (options, maxPixels, upload) => {
   let parts = [];
   let madeAtFirst;
   let made;
+  let channelsAtFirst;
+  let channels;
   for (;;) {
     const before = performance.now();
     const step = await job.next();
     if (!step) break;
     times.push(performance.now() - before);
     if (madeAtFirst === undefined) madeAtFirst = __gpu.made;
+    if (channelsAtFirst === undefined) channelsAtFirst = __channels;
     if (step.bytes) parts.push(new Blob([step.bytes]));
     if (step.done) {
       const blob = new Blob(parts, { type: 'image/gif' });
@@ -349,12 +354,13 @@ window.gifs = async (options, maxPixels, upload) => {
       await fetch('/upload/' + upload + '-' + names[step.file] + '.gif', { method: 'POST', body: blob });
       files.push(blob.size);
       if (made === undefined) made = __gpu.made - madeAtFirst;
+      if (channels === undefined) channels = __channels - channelsAtFirst;
     }
     await nextTask();
   }
   const total = performance.now() - start;
   const result = {
-    names, warnings: job.warnings, caption: job.caption, frames: job.frames, estimate, files, times, made,
+    names, warnings: job.warnings, caption: job.caption, frames: job.frames, estimate, files, times, made, channels,
     estimating: estimated - start, total, memory: wasm.memory.buffer.byteLength,
   };
   job.free();
@@ -406,6 +412,12 @@ const INSTRUMENT = `
   count(window.GPUBuffer?.prototype, ['destroy'], 'destroyed');
   count(window.WebGL2RenderingContext?.prototype, ['createTexture', 'createBuffer', 'createFramebuffer'], 'made');
   count(window.WebGL2RenderingContext?.prototype, ['deleteTexture', 'deleteBuffer', 'deleteFramebuffer'], 'destroyed');
+  // Each channel holds native memory until a full collection
+  window.__channels = 0;
+  const Channel = window.MessageChannel;
+  window.MessageChannel = class extends Channel {
+    constructor() { super(); __channels++; }
+  };
 `;
 
 const server = createServer(async (req, res) => {
@@ -576,6 +588,7 @@ try {
     check(`the ${name} GIFs warn as the tool does`, JSON.stringify(made.warnings) === JSON.stringify(native.warnings), `${JSON.stringify(made.warnings)} against ${JSON.stringify(native.warnings)}`);
     check(`the ${name} GIFs give the tool's caption credit`, made.caption === native.caption, `${made.caption} against ${native.caption}`);
     check(`making the ${name} GIF makes no GPU objects after its first frame`, made.made === 0, `${made.made} made`);
+    check(`making the ${name} GIF opens no message channel after its first frame`, made.channels === 0, `${made.channels} opened`);
     const sorted = [...made.times].sort((a, b) => a - b);
     console.log(
       `     ${name}: ${made.files.length} file(s), ${made.times.length} frames in ${ms(made.total)} (size worked out in ${ms(made.estimating)}): median ${ms(quantile(sorted, 0.5))}, slowest ${ms(sorted.at(-1))}; longest task ${ms(made.longest)}; WebAssembly memory ${(made.memory / 2 ** 20).toFixed(0)}MB`,
