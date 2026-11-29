@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 use std::rc::Rc;
 
@@ -206,14 +207,60 @@ impl ClipRead {
 /// Resolves in a later task, so the GPU's work can finish meanwhile. A
 /// message isn't slowed down in a hidden tab, as a timer is
 pub(crate) async fn next_task() {
-    let promise = js_sys::Promise::new(&mut |resolve, _| match web_sys::MessageChannel::new() {
-        Ok(channel) => {
-            channel.port1().set_onmessage(Some(&resolve));
-            let _ = channel.port2().post_message(&JsValue::UNDEFINED);
+    let promise =
+        js_sys::Promise::new(&mut |resolve, _| PAUSES.with(|pauses| pauses.wait(resolve)));
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+}
+
+thread_local! {
+    // One channel for every pause: a read polls the GPU after each one, so a
+    // slow GPU waits through thousands of pauses per frame, and a channel
+    // of its own for each held native memory until a full collection
+    static PAUSES: Pauses = Pauses::new();
+}
+
+struct Pauses {
+    channel: Option<web_sys::MessageChannel>,
+    /// Resolved in order, one by each message
+    waiting: Rc<RefCell<VecDeque<js_sys::Function>>>,
+    _heard: Option<Closure<dyn FnMut()>>,
+}
+
+impl Pauses {
+    fn new() -> Pauses {
+        let waiting: Rc<RefCell<VecDeque<js_sys::Function>>> = Rc::default();
+        let channel = web_sys::MessageChannel::new().ok();
+        let heard = channel.as_ref().map(|channel| {
+            let waiting = waiting.clone();
+            let heard = Closure::<dyn FnMut()>::new(move || {
+                let next = waiting.borrow_mut().pop_front();
+                if let Some(resolve) = next {
+                    let _ = resolve.call0(&JsValue::UNDEFINED);
+                }
+            });
+            channel
+                .port1()
+                .set_onmessage(Some(heard.as_ref().unchecked_ref()));
+            heard
+        });
+        Pauses {
+            channel,
+            waiting,
+            _heard: heard,
         }
-        Err(_) => {
+    }
+
+    fn wait(&self, resolve: js_sys::Function) {
+        let posted = self.channel.as_ref().is_some_and(|channel| {
+            self.waiting.borrow_mut().push_back(resolve.clone());
+            let posted = channel.port2().post_message(&JsValue::UNDEFINED).is_ok();
+            if !posted {
+                self.waiting.borrow_mut().pop_back();
+            }
+            posted
+        });
+        if !posted {
             let _ = resolve.call0(&JsValue::UNDEFINED);
         }
-    });
-    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+    }
 }
