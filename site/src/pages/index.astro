@@ -1,6 +1,7 @@
 ---
 import runtime from '../runtime.json';
 import samples from '../samples.json';
+import { TABS } from '../scripts/layout.js';
 import monogram from '../monogram.woff?url';
 import Icon from '../components/Icon.astro';
 import Icons from '../components/Icons.astro';
@@ -158,17 +159,29 @@ import '../styles/site.css';
       </div>
     </div>
 
-    <section class="controls cut" id="controls" aria-labelledby="controls-title" hidden>
-      <h2 class="pixel" id="controls-title">Change how it looks</h2>
-      <p class="note">Changes show up on the diorama straight away. Open a group for more.</p>
-      <div class="first" id="first"></div>
-      <div class="groups" id="groups"></div>
-      <div class="actions">
-        <button type="button" id="reset-all">Reset to the defaults</button>
+    <section class="controls" id="controls" aria-labelledby="controls-title" hidden>
+      <h2 class="visually-hidden" id="controls-title">Change how it looks</h2>
+      <div class="tabs" id="tabs" role="tablist" aria-labelledby="controls-title">
+        {TABS.map((tab, at) => (
+          <button type="button" class="tab" role="tab" id={`tab-${tab.id}`} data-tab={tab.id} aria-controls={`panel-${tab.id}`}
+            aria-selected={at === 0 ? 'true' : 'false'} tabindex={at === 0 ? 0 : -1}><Icon name={tab.icon} />{tab.title}</button>
+        ))}
+      </div>
+      {TABS.map((tab, at) => (
+        <section class="panel cut" role="tabpanel" id={`panel-${tab.id}`} data-tab={tab.id} aria-labelledby={`tab-${tab.id}`} hidden={at !== 0}>
+          <div class="everyday" data-tier="everyday" data-tab={tab.id}></div>
+          <details class="more" data-more={tab.id}>
+            <summary><Icon name="chevron-right" />More options <span class="count"></span></summary>
+            <div class="inside" data-tier="more" data-tab={tab.id}></div>
+          </details>
+        </section>
+      ))}
+      <div class="strip cut">
         <p class="remember" id="remember-set">
           <label class="switch"><input type="checkbox" id="remember" checked aria-describedby="remember-hint"> Remember my settings in this browser</label>
           <span class="hint" id="remember-hint">They'll be here next time. Your GPX file and diorama are never saved.</span>
         </p>
+        <button type="button" id="reset-all">Reset to the defaults</button>
       </div>
       <p class="palette-file" id="palette-file">
         <button type="button" id="palette-choose">Use a palette file</button>

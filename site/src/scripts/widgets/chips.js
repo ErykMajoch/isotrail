@@ -1,7 +1,7 @@
 // Several choices, any of them ticked: checkboxes in a fieldset, as chips or
 // as shape thumbnails. Nothing ticked is `none`
 
-import { choice, element, group, icon, word } from './dom.js';
+import { choice, element, group, icon } from './dom.js';
 
 function boxes(context, className, made) {
   const set = group(context, className, [element('div', { className: 'boxes' }, made.map(({ label }) => label))]);
@@ -22,7 +22,7 @@ function boxes(context, className, made) {
 
 export function chips(context, choices) {
   return boxes(context, 'chips', choices.map((value) =>
-    choice('checkbox', context.id, value, [icon('check'), element('span', { textContent: word(value) })], 'chip')));
+    choice('checkbox', context.id, value, [icon('check'), element('span', { textContent: context.word(value) })], 'chip')));
 }
 
 // Each shape drawn at its own ratio, `ratios` as CSS ratios such as 9 / 16
@@ -30,6 +30,6 @@ export function shapes(context, ratios) {
   return boxes(context, 'shapes', Object.entries(ratios).map(([value, ratio]) => {
     const drawn = element('i');
     drawn.style.setProperty('--ratio', ratio);
-    return choice('checkbox', context.id, value, [element('span', { className: 'well' }, [drawn]), element('span', { textContent: word(value) })], 'shape');
+    return choice('checkbox', context.id, value, [element('span', { className: 'well' }, [drawn]), element('span', { textContent: context.word(value) })], 'shape');
   }));
 }

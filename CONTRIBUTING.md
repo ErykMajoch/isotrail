@@ -143,6 +143,14 @@ The sample walks in `site/public/samples/` are made up. Each was traced along pa
 sh site/scripts/samples.sh
 ```
 
+The controls sit in five tabs. `site/src/scripts/layout.js` says which tab each option is in, and what the page calls it. The page won't start when an option of `isotrail render` has no place there, so a new option needs a line in it.
+
+The looks at the top of the first tab each show a small picture of the first sample walk, in `site/public/looks/`. After a change to a look in `site/src/scripts/looks.js`, or to the way scenes are drawn, draw them again:
+
+```bash
+node site/scripts/looks.mjs
+```
+
 CI builds the site, reports its size and runs both checks. The site is deployed by hand only. The Site workflow on GitHub builds it and uploads it to Cloudflare Pages, as a preview or as the public site.
 
 ## Rendering in tests

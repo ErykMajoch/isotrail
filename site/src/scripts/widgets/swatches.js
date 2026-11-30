@@ -2,7 +2,7 @@
 // with one of your own
 
 import palettes from '../../palettes.json';
-import { choice, element, group, word } from './dom.js';
+import { choice, element, group } from './dom.js';
 
 // The value of the card that holds a palette file
 export const PALETTE_FILE = 'file';
@@ -22,7 +22,7 @@ export function paletteCards(context, choices) {
     const face = name === 'none'
       ? [element('span', { className: 'cells plain', textContent: 'Full colour' })]
       : [cells(palettes[name] ?? [])];
-    return choice('radio', context.id, name, [element('span', { className: 'name', textContent: word(name) }), ...face], 'swatch-card');
+    return choice('radio', context.id, name, [element('span', { className: 'name', textContent: context.word(name) }), ...face], 'swatch-card');
   });
   const file = choice('radio', context.id, PALETTE_FILE, [element('span', { className: 'name' }), cells([])], 'swatch-card');
   file.label.hidden = true;

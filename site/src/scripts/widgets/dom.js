@@ -1,7 +1,8 @@
 // What every widget builds with. A widget is made by `make(context)`, where
 // the context holds the option, the id of its main input, the label's nodes,
-// the ids that describe it, the Auto words for an option with no default and
-// `commit()`, called once a change is finished. A widget returns
+// the ids that describe it, the Auto words for an option with no default,
+// `word(value)` for the words on a choice and `commit()`, called once a
+// change is finished. A widget returns
 // `{ element, get(), set(value) }` and may add more. Native inputs sit under
 // every face, so the keyboard, screen readers and focus rings work as the
 // browser makes them, and none of their own change events leave the widget
