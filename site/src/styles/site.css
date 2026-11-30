@@ -389,12 +389,14 @@ button[aria-expanded='true'] {
 
 .samples {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
   padding: 1rem;
 }
 
 .samples ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.375rem;
   margin: 0;
   padding: 0;
@@ -403,13 +405,14 @@ button[aria-expanded='true'] {
 
 .sample {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 0 0.5rem;
   justify-content: stretch;
   width: 100%;
   padding: 0.5rem 0.75rem;
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .sample svg.icon {
@@ -810,7 +813,7 @@ isotrail-hike {
   overflow-wrap: anywhere;
 }
 
-/* The controls, themed as they are until they get widgets of their own */
+/* The controls */
 .controls {
   display: grid;
   gap: 1rem;
@@ -880,37 +883,49 @@ isotrail-hike {
   font-size: 0.875rem;
 }
 
-.control label,
-.control legend {
-  display: block;
-  padding: 0;
-  font-weight: 600;
+/* Widgets that need the whole width of their group */
+.control:is([data-widget='aspect'], [data-widget='palette'], [data-widget='season'], [data-widget='weather'],
+  [data-widget='route-colour'], [data-widget='chips'], [data-widget='sun'], [data-widget='padding'], [data-widget='safe-area']) {
+  grid-column: 1 / -1;
 }
 
-.control .switch,
-.control .choice {
-  font-weight: 400;
-}
-
-.control .switch .label-text {
-  font-weight: 600;
-}
-
-.control .choice {
-  display: inline-block;
-  margin-right: 0.75rem;
+/* A control: its name, its widget, then its hint and any problem */
+.control {
+  display: grid;
+  align-content: start;
+  gap: 0.375rem;
+  min-width: 0;
 }
 
 .control fieldset,
 .servers {
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
+.control legend,
+.control .name,
 .servers legend {
   padding: 0;
   font-weight: 600;
+}
+
+.control .name {
+  display: block;
+}
+
+.flag {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.control .hint,
+.control .problem {
+  margin: 0;
 }
 
 .server {
@@ -927,21 +942,10 @@ isotrail-hike {
   margin-left: 1.6rem;
 }
 
-.flag {
-  color: var(--muted);
-  font-weight: 400;
-  font-size: 0.8125rem;
-  overflow-wrap: anywhere;
-}
-
-.control input[type='text'],
-.control input[type='number'],
-.control input[type='time'],
-.control select {
-  width: 100%;
-  max-width: 16rem;
+/* Fields to type in */
+.control input.field,
+.control input[type='color'] {
   min-height: 2.75rem;
-  margin-top: 0.25rem;
   padding: 0.375rem 0.625rem;
   border: 0;
   background: var(--well);
@@ -950,35 +954,506 @@ isotrail-hike {
   font: inherit;
 }
 
+.control .text input.field {
+  display: block;
+  width: 100%;
+  max-width: 20rem;
+  margin-top: 0.375rem;
+}
+
+.control input[type='color'] {
+  width: 3.5rem;
+  padding: 0.25rem;
+  cursor: pointer;
+}
+
 .control input::placeholder {
   color: var(--muted);
   opacity: 1;
 }
 
-.control input[type='file'] {
+/* The browser's file button, dressed as the page's buttons */
+.control input.file {
+  display: block;
+  width: 100%;
   max-width: 100%;
-  margin-top: 0.25rem;
+  margin-top: 0.375rem;
+  color: var(--muted);
+  font: inherit;
 }
 
-.control input[type='color'] {
-  width: 4rem;
-  height: 2.75rem;
-  margin-top: 0.25rem;
+.control input.file::file-selector-button {
+  min-height: 2.75rem;
+  margin-right: 0.75rem;
+  padding: 0.375rem 0.875rem;
+  border: 0;
+  background: var(--raised);
+  box-shadow: inset 0 2px 0 var(--raised-lit), inset 0 -2px 0 var(--raised-shade);
+  color: var(--text);
+  font: 600 0.9375rem/1.2 var(--body);
+  cursor: pointer;
 }
 
-.control .pair {
+/* A native input stretched over the face of its choice, so its focus ring
+   goes round the face */
+.segment input,
+.chip input,
+.shape input,
+.swatch-card input,
+.colour input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  background: none;
+  cursor: pointer;
+}
+
+.chip:has(input:disabled),
+.shape:has(input:disabled) {
+  opacity: 0.5;
+}
+
+.shape input:disabled {
+  cursor: default;
+}
+
+/* One choice of a few */
+.segments,
+.boxes {
   display: flex;
+  flex-wrap: wrap;
+  margin-top: 0.375rem;
+}
+
+.segments {
+  position: relative;
+  isolation: isolate;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px;
+}
+
+.segments::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--well);
+  clip-path: var(--cut);
+}
+
+.segment {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  color: var(--muted);
+  font: 600 0.875rem/1.2 var(--body);
+  cursor: pointer;
+}
+
+.segment:has(input:checked) {
+  isolation: isolate;
+  color: var(--on-accent);
+}
+
+.segment:has(input:checked)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--accent);
+  clip-path: var(--cut);
+}
+
+.icons .segment {
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 4.5rem;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.icons .segment svg.icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.segmented .extra {
+  display: block;
+  margin-top: 0.375rem;
+}
+
+.segmented .extra input.field {
+  width: 100%;
+  max-width: 20rem;
+}
+
+/* Several choices: chips that are ticked or not */
+.boxes {
+  gap: 0.375rem;
+}
+
+.chip {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  color: var(--text);
+  font: 600 0.875rem/1.2 var(--body);
+  cursor: pointer;
+}
+
+.chip::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-shadow: inset 0 0 0 2px var(--border);
+}
+
+.chip svg.icon {
+  display: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+.chip:has(input:checked) {
+  color: var(--on-accent);
+}
+
+.chip:has(input:checked)::before {
+  background: var(--accent);
+  box-shadow: none;
+  clip-path: var(--cut);
+}
+
+.chip:has(input:checked) svg.icon {
+  display: block;
+}
+
+/* Shapes drawn at their own ratio */
+.shapes .boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4rem, 1fr));
+}
+
+.shape {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  padding-bottom: 0.25rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.shape .well {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 3.5rem;
+}
+
+.shape .well::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--well);
+  clip-path: var(--cut);
+}
+
+.shape .well i {
+  display: block;
+  width: min(80%, calc(2.25rem * var(--ratio)));
+  aspect-ratio: var(--ratio);
+  box-shadow: inset 0 0 0 2px var(--border);
+}
+
+.shape:has(input:checked) {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.shape:has(input:checked) .well::before {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.shape:has(input:checked) .well i {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+/* A switch */
+.control .switch {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.control .switch .name {
+  font-weight: 400;
+}
+
+.control .switch .label-text {
+  font-weight: 600;
+}
+
+input[role='switch'] {
+  position: relative;
+  flex: none;
+  width: 2.75rem;
+  height: 1.5rem;
+  margin: 0;
+  appearance: none;
+  background: var(--well);
+  box-shadow: inset 0 0 0 2px var(--border);
+  cursor: pointer;
+}
+
+input[role='switch']::before {
+  content: '';
+  position: absolute;
+  top: 0.25rem;
+  left: 0.25rem;
+  width: 1rem;
+  height: 1rem;
+  background: var(--border);
+}
+
+input[role='switch']:checked {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+input[role='switch']:checked::before {
+  left: calc(100% - 1.25rem);
+  background: var(--on-accent);
+}
+
+/* A slider, the field beside it, and its Auto button */
+.slider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin-top: 0.375rem;
+}
+
+.track {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.track .field {
+  flex: none;
+  width: 5.5rem;
+  min-width: 0;
+}
+
+.part {
+  flex: 0 0 5.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.track input[type='range'] {
+  flex: 1 1 6rem;
+  min-width: 0;
+  height: 2.75rem;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.track input[type='range']::-webkit-slider-runnable-track {
+  height: 0.5rem;
+  background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--well) var(--fill, 0%));
+  box-shadow: inset 0 0 0 2px var(--border);
+}
+
+.track input[type='range']::-webkit-slider-thumb {
+  width: 0.75rem;
+  height: 1.5rem;
+  margin-top: -0.5rem;
+  appearance: none;
+  background: var(--text);
+  box-shadow: inset 0 -4px 0 var(--muted);
+}
+
+.track input[type='range']::-moz-range-track {
+  height: 0.5rem;
+  background: var(--well);
+  box-shadow: inset 0 0 0 2px var(--border);
+}
+
+.track input[type='range']::-moz-range-progress {
+  height: 0.5rem;
+  background: var(--accent);
+}
+
+.track input[type='range']::-moz-range-thumb {
+  width: 0.75rem;
+  height: 1.5rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--text);
+  box-shadow: inset 0 -4px 0 var(--muted);
+}
+
+.track.auto input[type='range']::-webkit-slider-runnable-track {
+  background: var(--well);
+}
+
+.track.auto input[type='range']::-webkit-slider-thumb {
+  background: var(--border);
+  box-shadow: none;
+}
+
+.track.auto input[type='range']::-moz-range-progress {
+  background: transparent;
+}
+
+.track.auto input[type='range']::-moz-range-thumb {
+  background: var(--border);
+  box-shadow: none;
+}
+
+button[aria-pressed='true'] {
+  --bg: var(--accent);
+  --top: var(--accent);
+  --bottom: var(--accent);
+  color: var(--on-accent);
+}
+
+.pair > button.auto,
+.pair .buttons {
+  margin-top: 0.375rem;
+}
+
+.pair .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Palettes, each one's colours on a card */
+.cards .boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(8rem, 100%), 1fr));
+  gap: 0.5rem;
+}
+
+.swatch-card {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 0.375rem;
+  padding: 0.5rem;
+  box-shadow: inset 0 0 0 2px var(--border);
+  color: var(--text);
+  font: 600 0.8125rem/1.2 var(--body);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.swatch-card:has(input:checked) {
+  box-shadow: inset 0 0 0 4px var(--accent);
+}
+
+.cells {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  grid-auto-rows: 0.375rem;
+  forced-color-adjust: none;
+}
+
+.cells i,
+.colour i {
+  background: var(--colour);
+}
+
+.cells.plain {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  forced-color-adjust: auto;
+}
+
+/* Route colours, and one of your own */
+.colours .boxes {
+  align-items: center;
+}
+
+.colour {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  cursor: pointer;
+}
+
+.colour i {
+  position: absolute;
+  inset: 0.375rem;
+  box-shadow: inset 0 0 0 1px var(--border);
+  forced-color-adjust: none;
+}
+
+.colour:has(input:checked) {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.colour.own {
+  width: auto;
+  padding: 0 0.75rem;
+  color: var(--text);
+  font: 600 0.875rem/1.2 var(--body);
+}
+
+/* Sizes, a row each */
+.sizes .rows {
+  display: grid;
+  gap: 0.375rem;
+  margin-top: 0.375rem;
+}
+
+.size {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
 
-.control .pair select {
-  width: auto;
+.size .field {
+  width: min(6rem, 35%);
+  min-width: 0;
 }
 
-.control input[type='time']:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.sizes .add {
+  margin-top: 0.375rem;
 }
 
 .hint {
@@ -1121,12 +1596,47 @@ html:has(.workspace.shown) {
     forced-color-adjust: none;
   }
 
-  .control input[type='text'],
-  .control input[type='number'],
-  .control input[type='time'],
-  .control select,
+  .control input.field,
+  .control input[type='color'],
+  input[role='switch'],
+  .chip::before,
+  .swatch-card,
+  .colour.own,
   .command pre {
     border: 1px solid CanvasText;
+  }
+
+  .segments::before,
+  .shape .well::before {
+    border: 1px solid CanvasText;
+    clip-path: none;
+  }
+
+  .segment:has(input:checked),
+  .chip:has(input:checked),
+  .shape:has(input:checked) .well i,
+  input[role='switch']:checked,
+  button[aria-pressed='true'] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .segment:has(input:checked)::before,
+  .chip:has(input:checked)::before,
+  button[aria-pressed='true']::before,
+  button[aria-expanded='true']::before {
+    background: Highlight;
+    clip-path: none;
+  }
+
+  .swatch-card:has(input:checked),
+  .colour:has(input:checked) {
+    outline: 3px solid Highlight;
+  }
+
+  .track input[type='range'] {
+    appearance: auto;
   }
 
   svg.icon {

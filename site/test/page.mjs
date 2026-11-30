@@ -462,10 +462,11 @@ const FOCUSED = `(() => {
 
 // Tabs through the whole page with a hike shown, opening each group on the
 // way. Every control must be reached, show its focus and not be covered
-async function tabWalk(at) {
+async function tabWalk(at, { gif = false } = {}) {
   await open();
   await cdp.evaluate(`document.querySelector('[data-sample="${samples[0].slug}"]').click()`);
   check(`${at}: the diorama shows for the walk`, await ready(), await cdp.evaluate("document.getElementById('hike').dataset.state"));
+  if (gif) await chooseFormat('gif');
   await cdp.evaluate('document.activeElement?.blur(); window.scrollTo(0, 0)');
   const order = [];
   const unseen = [];
@@ -718,7 +719,17 @@ try {
   check('palette file: a bad one changes nothing', (await picture()) === firstPicture);
   await choose('#palette-input', good.palette);
   check('palette file: a good one is used', (await picture()) !== firstPicture && (await cdp.evaluate("window.__controls.problem('palette')")) === '');
+  const cards = () => cdp.evaluate(`[...document.querySelectorAll('[data-option="palette"] label')].filter((card) => !card.hidden)
+    .map((card) => (card.querySelector('input').checked ? '*' : '') + card.querySelector('.name').textContent)`);
+  const withFile = await cards();
+  check('palette file: its card shows its name, ticked', withFile.at(-1) === '*lospec.hex' && !withFile.some((name) => /file/i.test(name)), withFile.join(', '));
   await cdp.evaluate('window.__controls.reset()');
+  const errorsBefore = cdp.exceptions.length;
+  await set('palette', 'file');
+  const noFile = await cards();
+  check('palette file: none chosen leaves the default, and no card for it',
+    (await cdp.evaluate("window.__controls.value('palette') ?? null")) === null && noFile[0].startsWith('*') && noFile.length === 4 &&
+    cdp.exceptions.length === errorsBefore && (await picture()) === firstPicture, noFile.join(', '));
   await choose('#option-theme', bad.theme);
   check('theme file: a bad one gets the tool\'s message',
     (await cdp.evaluate("window.__controls.problem('theme')")) === 'The theme bad.toml: unknown key "shade" in the [route] table.',
@@ -801,6 +812,32 @@ try {
   const asGif = await shownGroups();
   check('gif: the switch shows the animation groups and the GIF button', asGif.groups.includes('Animation') && asGif.groups.includes('Encoding') && !asGif.png && asGif.gif,
     JSON.stringify(asGif));
+  const pauses = () => cdp.evaluate(`['intro', 'hold'].map((name) => {
+    const control = document.querySelector('[data-option="' + name + '"]');
+    const auto = control.querySelector('button.auto');
+    return { value: window.__controls.value(name) ?? null, pressed: auto.getAttribute('aria-pressed'), says: auto.textContent, typed: control.querySelector('.field').value };
+  })`);
+  const unset = await pauses();
+  check('gif: the pauses start at Auto, which says how long they are',
+    JSON.stringify(unset) === JSON.stringify([
+      { value: null, pressed: 'true', says: '5% of the clip', typed: '' },
+      { value: null, pressed: 'true', says: '15% of the clip', typed: '' },
+    ]), JSON.stringify(unset));
+  await set('duration', 30);
+  await set('intro', 5);
+  await set('hold', 15);
+  const typed = await pauses();
+  check('gif: pauses of 5s and 15s are set and reach the GIF',
+    typed[0].value === 5 && typed[1].value === 15 && typed.every(({ pressed }) => pressed === 'false') &&
+    (await cdp.evaluate('[window.__gifs.options?.intro, window.__gifs.options?.hold].join()')) === '5,15', JSON.stringify(typed));
+  await set('intro', undefined);
+  await set('hold', undefined);
+  await set('duration', undefined);
+  const ends = await cdp.evaluate(`['duration', 'fps'].map((name) => {
+    const control = document.querySelector('[data-option="' + name + '"]');
+    return [control.querySelector('input[type="range"]').max, control.querySelector('.field').max];
+  })`);
+  check('gif: Length and Frames a second end at a GIF\'s limits', JSON.stringify(ends) === '[["60","60"],["50","50"]]', JSON.stringify(ends));
   await set('aspect', 'square');
   await set('duration', 2);
   await set('fps', 10);
@@ -860,6 +897,33 @@ try {
   const backToPng = await shownGroups();
   check('gif: PNG hides the animation groups again', !backToPng.groups.includes('Animation') && backToPng.png && !backToPng.gif &&
     (await cdp.evaluate("document.getElementById('hike').getAttribute('duration')")) === null, JSON.stringify(backToPng));
+  await cdp.evaluate('window.__controls.reset()');
+
+  // A key held on a slider that builds the scene again builds it once, when
+  // the key comes up. The recordings hold no elevation tiles for the detail
+  // it ends on, so that build may fail: only the number of builds counts
+  await set('no-map-data', true);
+  await cdp.evaluate(`(() => {
+    document.getElementById('option-detail').closest('details').open = true;
+    const scenes = window.__scenes;
+    const build = scenes.build.bind(scenes);
+    window.__built = 0;
+    scenes.build = (...args) => {
+      window.__built++;
+      return build(...args);
+    };
+    document.getElementById('option-detail').focus();
+  })()`);
+  for (let i = 0; i < 10; i++) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, autoRepeat: i > 0 });
+    await sleepFor(30);
+  }
+  const whileHeld = await cdp.evaluate('window.__built');
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+  await cdp.evaluate('window.__controls.settled()');
+  const held = await cdp.evaluate("({ built: window.__built, detail: window.__controls.value('detail'), state: window.__scene.state })");
+  check('controls: a key held on Detail builds the scene once, when it comes up',
+    whileHeld === 0 && held.built === 1 && held.detail < 256 && ['built', 'failed'].includes(held.state), JSON.stringify({ whileHeld, ...held }));
   await cdp.evaluate('window.__controls.reset()');
 
   // The way back to the command line: the command for each shell and the
@@ -1200,6 +1264,13 @@ try {
       check(`${at}: no sideways scroll with every group open`, (await sideways()) === 0, `${await sideways()}px`);
       check(`${at}: the page with a hike passes the accessibility scan`, ...scanned(await scan()));
       if (text === 16) check(`${at}: the page with a hike has enough contrast in the light theme`, ...(await lightContrast()));
+      // The GIF's own controls too
+      await chooseFormat('gif');
+      await cdp.evaluate("document.querySelectorAll('#controls details').forEach((details) => (details.open = true))");
+      check(`${at}: no sideways scroll with GIF chosen`, (await sideways()) === 0, `${await sideways()}px`);
+      check(`${at}: the page with GIF chosen passes the accessibility scan`, ...scanned(await scan()));
+      if (text === 16) check(`${at}: the page with GIF chosen has enough contrast in the light theme`, ...(await lightContrast()));
+      await chooseFormat('png');
       await cdp.evaluate("[...document.querySelectorAll('#controls [data-option]')].at(-1).scrollIntoView({ block: 'end' })");
       await sleepFor(300);
       const view = await cdp.evaluate(`(() => {
@@ -1213,7 +1284,12 @@ try {
       check(`${at}: no sideways scroll with an error`, (await sideways()) === 0, `${await sideways()}px`);
       check(`${at}: the page with an error passes the accessibility scan`, ...scanned(await scan()));
       if (text === 16) check(`${at}: the page with an error has enough contrast in the light theme`, ...(await lightContrast()));
-      if (text === 16) walks[screen.width] = await tabWalk(at);
+      if (text === 16) {
+        walks[screen.width] = await tabWalk(at);
+        await colourScheme('light');
+        await tabWalk(`${at}, GIF chosen, light theme`, { gif: true });
+        await colourScheme('dark');
+      }
     }
   }
   if (SHOTS) for (const [width, order] of Object.entries(walks)) await writeFile(join(SHOTS, `walk-${width}.json`), `${JSON.stringify(order, null, 1)}\n`);
