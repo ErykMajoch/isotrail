@@ -13,11 +13,14 @@
 // ask first and that are refused
 
 import {
-  ADJUST, CAMERA, Control, FIRST, GIF_GROUPS, GROUPS, LEFT_OUT, OPTIONS, PIXELS, REBUILD, SHAPES, label, place, route,
+  ADJUST, CAMERA, Control, GIF_ONLY, LEFT_OUT, OPTIONS, PIXELS, REBUILD, SHAPES, TABS, label, place, plainMessage, route,
   scalesFor, serverBoxes, typed,
 } from './controls.js';
 import { routeLength } from './length.js';
+import { LOOKS, LOOK_OPTIONS, matches } from './looks.js';
 import { Settings } from './settings.js';
+import { Tabs } from './tabs.js';
+import { element } from './widgets/dom.js';
 import { PALETTE_FILE } from './widgets/swatches.js';
 
 const runtime = document.body.dataset.runtime;
@@ -59,7 +62,7 @@ const WITHOUT_MAP_DATA = 'without lakes, woods and paths';
 const NOT_KEPT = [...CAMERA, 'theme', 'title', 'subtitle', 'date'];
 // Lists with at least one box to keep ticked, and what a control says
 const AT_LEAST_ONE = {
-  stats: 'tick at least one stat, or untick stats under Text on the image',
+  stats: 'tick at least one stat, or untick Stats under Text on the picture',
 };
 // The shell the command is shown for at first
 const SHELL = /win/i.test(navigator.userAgentData?.platform ?? navigator.platform) ? 'powershell' : 'sh';
@@ -72,8 +75,6 @@ const MAX_PIXELS = 2 ** 25;
 const MAX_PIXELS_SMALL = 2 ** 23;
 // Options that only build or change the scene, which a still is drawn from
 const SCENE_ONLY = [...REBUILD, 'season', 'no-weather'];
-// Options that only make sense for a GIF
-const GIF_ONLY = [...OPTIONS.values()].filter((option) => GIF_GROUPS.includes(option.group)).map((option) => option.name);
 // A GIF estimated over this asks before it is made
 const GIF_WARN_BYTES = 20e6;
 // A small device refuses a GIF estimated over this
@@ -112,8 +113,10 @@ window.__scene = { state: 'idle', events: [] };
 window.__stills = { previews: 0, saved: [] };
 window.__gifs = { saved: [] };
 
-// A message as a sentence, keeping the case of a file name that starts it
-function sentence(text, name) {
+// A message as a sentence, keeping the case of a file name that starts
+// it. A flag in it is named by its control's label
+function sentence(message, name) {
+  const text = plainMessage(message);
   const start = name && text.startsWith(name) ? text : text.charAt(0).toUpperCase() + text.slice(1);
   return /[.?!]$/.test(start) ? start : `${start}.`;
 }
@@ -220,44 +223,144 @@ function resetSteps() {
 const controls = new Map();
 const servers = serverBoxes();
 
+const tabs = new Tabs($('tabs'), shownTab);
+const lookButtons = [];
+
+// Each tab's controls, its everyday ones first and the rest in its fold
 function makeControls() {
-  for (const name of FIRST) $('first').append(add(OPTIONS.get(name)));
-  for (const group of GROUPS) {
-    const shown = [...OPTIONS.values()].filter((option) => option.group === group && place(option) === 'group');
-    if (shown.length === 0) continue;
-    const details = document.createElement('details');
-    details.className = 'group';
-    details.dataset.group = group;
-    details.hidden = GIF_GROUPS.includes(group);
-    const summary = document.createElement('summary');
-    summary.textContent = group;
-    const body = Object.assign(document.createElement('div'), { className: 'group-body' });
-    details.append(summary, body);
-    const note = NOTES[group];
-    if (note) body.append(Object.assign(document.createElement('p'), { className: 'group-note', textContent: note }));
-    for (const option of shown) body.append(add(option));
-    if (group === 'Data') body.append(servers.set);
-    if (group === OPTIONS.get('trim-start').group) details.addEventListener('toggle', () => details.open && measure());
-    $('groups').append(details);
+  for (const tab of TABS) {
+    for (const tier of ['everyday', 'more']) {
+      const box = document.querySelector(`[data-tier="${tier}"][data-tab="${tab.id}"]`);
+      for (const entry of tab[tier]) box.append(part(entry, tier));
+    }
   }
-  const palette = controls.get('palette');
-  palette.element.append($('palette-file'));
+  controls.get('palette').element.append($('palette-file'));
   controls.get('theme').element.append($('theme-remove'));
+  const routeMore = document.querySelector('details.more[data-more="route"]');
+  routeMore.addEventListener('toggle', () => routeMore.open && measure());
+  for (const details of document.querySelectorAll('details.more')) count(details);
 }
 
-const NOTES = {
-  'Text and overlays': 'The text shows on the still and its PNG. The live diorama has none.',
-  Animation: 'The play button shows the length, the hold, the camera turn and the pace. The GIF has the text as well.',
-  Camera: 'Turn and zoom the diorama, or type the numbers here.',
-  Data: 'Some of these build the scene again from the GPX file, as each one says. What this browser keeps is used again, so only new data is downloaded. A sample walk downloads its data the first time.',
-};
+// What a layout entry puts on the page
+function part(entry, tier) {
+  if (typeof entry === 'object') {
+    const section = element('div', { className: 'gif-only', hidden: format !== 'gif' }, [
+      element('h3', { className: 'pixel section-title', textContent: 'Animation' }),
+      ...entry.gif.map((name) => add(OPTIONS.get(name))),
+    ]);
+    section.dataset.gifOnly = '';
+    section.dataset.section = tier === 'everyday' ? 'animation' : 'animation-more';
+    return section;
+  }
+  switch (entry) {
+    case 'looks':
+      return looks();
+    case 'servers':
+      return servers.set;
+    case 'still-note':
+      return note('still-note', 'The text shows on the still and its downloads. The live diorama has none.', 'show-still', 'Show the still', () => {
+        const input = document.querySelector('input[name="showing"][value="still"]');
+        input.checked = true;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    case 'gif-note':
+      return note('gif-note', 'An animation draws the route while the camera turns.', 'make-gif', 'Make a GIF instead', () => {
+        const input = document.querySelector('input[name="format"][value="gif"]');
+        input.checked = true;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    default:
+      return add(OPTIONS.get(entry));
+  }
+}
+
+// A line of words with a button beside it
+function note(id, text, buttonId, words, onPress) {
+  const button = element('button', { type: 'button', id: buttonId, textContent: words });
+  button.addEventListener('click', onPress);
+  return element('div', { className: 'note-box', id }, [element('p', { textContent: text }), button]);
+}
+
+// "N more" on a fold, counting what shows in it
+function count(details) {
+  const shown = [...details.querySelectorAll('.inside > .control, .inside > .servers, .inside > .gif-only:not([hidden]) > .control')];
+  details.querySelector('.count').textContent = `${shown.length} more`;
+}
+
+// The looks, each a button with a small picture that loads once a hike shows
+function looks() {
+  const hint = element('p', { className: 'hint', id: 'looks-hint', textContent: 'A look sets the season, the weather and the light. You can change each one after.' });
+  const buttons = LOOKS.map((look) => {
+    const picture = element('img', { alt: '', width: 216, height: 144 });
+    picture.dataset.src = `/looks/${look.id}.png`;
+    const button = element('button', { type: 'button', className: 'look' }, [picture, element('span', { textContent: look.name })]);
+    button.dataset.look = look.id;
+    button.setAttribute('aria-describedby', hint.id);
+    button.addEventListener('click', () => queue(() => applyLook(look)));
+    lookButtons.push({ look, button });
+    return button;
+  });
+  const set = element('div', { className: 'looks-set' }, [
+    element('h3', { className: 'name', id: 'looks-title', textContent: 'Start from a look' }),
+    element('div', { className: 'looks' }, buttons),
+    hint,
+  ]);
+  set.setAttribute('role', 'group');
+  set.setAttribute('aria-labelledby', 'looks-title');
+  return set;
+}
+
+// A look's values on its four controls, shown as a hand change would be
+async function applyLook(look) {
+  for (const name of LOOK_OPTIONS) {
+    const control = controls.get(name);
+    control.value = look.values[name];
+    control.say();
+  }
+  for (const name of LOOK_OPTIONS) if (route(name) === 'live') setLive(name);
+  pressLooks();
+  announce(`${look.name} sets the season, the weather and the light.`);
+  await refresh();
+  save();
+}
+
+function pressLooks() {
+  for (const { look, button } of lookButtons) button.setAttribute('aria-pressed', String(matches(look, valueOf)));
+}
+
+// The looks' pictures, once a hike shows
+function loadLooks() {
+  for (const { button } of lookButtons) {
+    const picture = button.querySelector('img');
+    if (!picture.src) picture.src = picture.dataset.src;
+  }
+}
+
+// How much of the screen the diorama and the tabs cover while they stick,
+// for the styles: the tabs stick under the diorama, and a focused control
+// scrolls clear of both
+function measureSticky() {
+  const view = document.querySelector('.view');
+  const stuck = (shown) => getComputedStyle(shown).position === 'sticky';
+  const viewHeight = stuck(view) ? view.offsetHeight : 0;
+  const tabsHeight = stuck($('tabs')) ? $('tabs').offsetHeight : 0;
+  document.documentElement.style.setProperty('--view-height', `${viewHeight}px`);
+  document.documentElement.style.setProperty('--sticky-height', `${viewHeight + tabsHeight}px`);
+}
+
+const sticky = new ResizeObserver(measureSticky);
+sticky.observe(document.querySelector('.view'));
+sticky.observe($('tabs'));
+addEventListener('resize', measureSticky);
+
+// A tab shown: Route's fold may need the route's length
+function shownTab(id) {
+  if (id === 'route') measure();
+}
 
 function add(option) {
   const control = new Control(option);
   controls.set(option.name, control);
-  if (route(option.name) === 'rebuild') {
-    control.element.querySelector('.hint').append(' Changing it builds the scene again.');
-  }
   control.element.addEventListener('commit', () => queue(() => changed(control), option.name));
   return control.element;
 }
@@ -315,6 +418,7 @@ async function changed(control) {
     controls.get(other).value = undefined;
     setLive(other);
   }
+  if (LOOK_OPTIONS.includes(name)) pressLooks();
   await apply(name);
   save();
 }
@@ -350,7 +454,7 @@ async function showChanges() {
 }
 
 // An attribute of <isotrail-hike>, removed at the default. The animation's
-// attributes only apply while a GIF is chosen, as their group only shows then
+// attributes only apply while a GIF is chosen, as they only show then
 function setLive(name) {
   const value = format === 'gif' || !GIF_ONLY.includes(name) ? valueOf(name) : undefined;
   if (name === 'aspect') {
@@ -387,7 +491,7 @@ const TRIMS = ['trim-start', 'trim-end'];
 
 async function measure() {
   const scene = current;
-  const opened = document.querySelector(`details.group[data-group="${OPTIONS.get('trim-start').group}"]`)?.open;
+  const opened = document.querySelector('details.more[data-more="route"]').open;
   if (!scene || (!scene.file && !opened)) {
     for (const name of TRIMS) controls.get(name).widget.track.length(undefined);
     return;
@@ -528,6 +632,7 @@ async function preview() {
 function showStill(mode) {
   showing = mode;
   $('frame').dataset.showing = mode;
+  $('still-note').hidden = mode === 'still';
   if (mode === 'live') {
     previews++;
     $('still').hidden = true;
@@ -605,9 +710,9 @@ $('caption-copy').addEventListener('click', () => copy($('caption-text'), 'The c
 function showFormat(chosen) {
   format = chosen;
   for (const input of document.querySelectorAll('input[name="format"]')) input.checked = input.value === chosen;
-  for (const group of document.querySelectorAll('details.group')) {
-    if (GIF_GROUPS.includes(group.dataset.group)) group.hidden = chosen !== 'gif';
-  }
+  for (const section of document.querySelectorAll('[data-gif-only]')) section.hidden = chosen !== 'gif';
+  $('gif-note').hidden = chosen === 'gif';
+  for (const details of document.querySelectorAll('details.more')) count(details);
   $('download-png').hidden = chosen === 'gif';
   $('download-gif').hidden = chosen !== 'gif' || Boolean(making);
   const word = chosen === 'gif' ? 'GIF' : 'PNG';
@@ -621,6 +726,7 @@ for (const input of document.querySelectorAll('input[name="format"]')) {
   input.addEventListener('change', () => {
     if (!input.checked) return;
     showFormat(input.value);
+    if (input.value === 'gif' && tabs.selected !== 'export') announce("The GIF's own settings are in the Export tab.");
     save();
     stillProblem();
     queue(showChanges);
@@ -720,7 +826,7 @@ async function downloadGifs() {
     window.__gifs.estimate = estimates;
     const max = window.__gifMaxBytes ?? (small() ? GIF_MAX_BYTES_SMALL : Infinity);
     if (total > max) {
-      throw Object.assign(new Error(`the GIF would be about ${bytesText(total)}, more than this device can hold, which is ${bytesText(max)}; try a shorter --duration, a lower --fps or --gif-scale 1`), { reason: 'memory' });
+      throw Object.assign(new Error(`the GIF would be about ${bytesText(total)}, more than this device can hold, which is ${bytesText(max)}; try a shorter length, fewer frames a second or a GIF pixel size of 1`), { reason: 'memory' });
     }
     if (!state.cancelled && total > (window.__gifWarnBytes ?? GIF_WARN_BYTES)) {
       window.__gifs.state = 'asking';
@@ -955,6 +1061,7 @@ function show({ name, download, gpx, notes = [] }) {
   $('hike-row').hidden = false;
   $('showing').hidden = false;
   $('workspace').classList.add('shown');
+  loadLooks();
   choosing(false);
   reveal();
   measure();
@@ -1233,6 +1340,7 @@ async function resetAll() {
   setLive('aspect');
   nameDownload();
   bounds();
+  pressLooks();
   hike.reset();
   save();
   $('kept').hidden = true;
@@ -1298,10 +1406,14 @@ async function restore() {
   if (back.includes('size')) setLive('aspect');
   nameDownload();
   bounds();
+  pressLooks();
   save();
-  const names = [...controls.keys()].filter((name) => back.includes(name)).map(label);
+  // Named in the order the page shows them
+  const names = [...document.querySelectorAll('#controls [data-option], #controls .servers')].flatMap((shown) => {
+    if (shown.dataset.option) return back.includes(shown.dataset.option) ? [label(shown.dataset.option)] : [];
+    return unticked().length ? ['Map data servers'] : [];
+  });
   if (gif) names.unshift('GIF animation');
-  if (unticked().length) names.push('Map data servers');
   if (names.length) {
     $('kept-text').textContent = `Your settings from last time are back: ${list(names)}.`;
     $('kept').hidden = false;
@@ -1343,8 +1455,9 @@ controls.get('theme').input.addEventListener('change', () => {
   const file = controls.get('theme').input.files[0];
   if (file) queue(() => chooseTheme(file));
 });
-for (const name of FIRST) if (route(name) === 'live') setLive(name);
+setLive('aspect');
 nameDownload();
+pressLooks();
 queue(restore);
 
 window.__controls = {
@@ -1376,6 +1489,17 @@ window.__controls = {
   reset() {
     $('reset-all').click();
     return this.settled();
+  },
+  // Shows a tab
+  tab(id) {
+    tabs.select(id);
+  },
+  // Shows a control: its tab, and its fold opened
+  reveal(name) {
+    const shown = controls.get(name)?.element ?? (name === 'servers' ? servers.set : undefined);
+    tabs.select(tabs.of(shown));
+    const fold = shown.closest('details.more');
+    if (fold) fold.open = true;
   },
   // Waits for every change asked so far
   async settled() {

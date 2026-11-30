@@ -1,9 +1,11 @@
 // The page's controls, made from the description of every option that
 // `isotrail render` takes: site/src/options.json, written by the build from
-// the tool's own definitions. This file only says where each option goes,
-// what it is called on the page, and how a change reaches the diorama
+// the tool's own definitions. Where each one sits and what it is called are
+// in layout.js. This file says which widget each one gets, and how a change
+// reaches the diorama
 
 import description from '../options.json';
+import { TABS, TEXT_OF, label, plain, unplaced } from './layout.js';
 import { chips, shapes } from './widgets/chips.js';
 import { element, word } from './widgets/dom.js';
 import { margins, pair } from './widgets/pair.js';
@@ -15,15 +17,11 @@ import { file, text } from './widgets/text.js';
 import { toggle } from './widgets/toggle.js';
 
 export const OPTIONS = new Map(description.map((option) => [option.name, option]));
+export { TABS, label };
 
-// The groups shown, in the usage guide's order
-export const GROUPS = [
-  'Image', 'Terrain and look', 'Scene, light and route', 'Text and overlays', 'Camera', 'Animation', 'Encoding', 'Data',
-];
-// Shown only while a GIF is chosen
-export const GIF_GROUPS = ['Animation', 'Encoding'];
-// Shown above the groups
-export const FIRST = ['aspect', 'palette', 'season', 'weather', 'time'];
+// Options shown only while a GIF is chosen
+export const GIF_ONLY = TABS.flatMap((tab) => [...tab.everyday, ...tab.more]).filter((entry) => typeof entry === 'object')
+  .flatMap((entry) => entry.gif);
 // Change a finished scene, with no download
 export const ADJUST = ['exaggeration', 'season', 'no-weather'];
 // Need the scene built again from the GPX file
@@ -77,72 +75,21 @@ export function scalesFor(sides) {
   return fit.length ? fit : [1];
 }
 
-const LABELS = {
-  aspect: 'Shape',
-  'safe-area': 'Safe area',
-  palette: 'Palette',
-  season: 'Season',
-  weather: 'Weather',
-  time: 'Time of day',
-  mesher: 'Terrain',
-  'block-height': 'Block height',
-  occlusion: 'Shade in hollows',
-  'soft-shadows': 'Soft shadows',
-  'god-rays': 'Sunbeams',
-  exaggeration: 'Exaggeration',
-  theme: 'Theme file',
-  'prop-density': 'Trees and boulders',
-  'base-blocks': 'Base depth',
-  'night-sky': 'Night sky',
-  'weather-effects': 'Weather effects',
-  'route-colour': 'Route colour',
-  'route-width': 'Route width',
-  'route-hidden': 'Route behind ridges',
-  'no-map-data': 'Leave out map data',
-  'no-weather': 'Leave out the weather',
-  'trim-start': 'Trim the start',
-  'trim-end': 'Trim the end',
-  overlay: 'Text on the image',
-  'no-attribution': 'Leave out the data credit',
-  panel: 'Panels',
-  'title-size': 'Title size',
-  'date-format': 'Date format',
-  'credit-extra': 'Your own credit line',
-  duration: 'Length',
-  hold: 'Hold at the end',
-  'loop-back': 'Loop back',
-  fps: 'Frames a second',
-  'step-fps': 'Steps a second',
-  orbit: 'Camera turn',
-  'gif-scale': 'GIF scale',
-  loop: 'Plays',
-};
-// Hints that say more than the help line does on a page
-const HINTS = {
-  aspect: 'For a story, a post or a wide screen. Each one ticked gives a PNG. The diorama shows the first.',
-  size: 'Sizes in pixels in place of the shapes. Each one gives a PNG.',
-  title: "Leave it empty for the hike's name.",
-  subtitle: 'A line under the title. None keeps a long title in one piece.',
-  date: "Leave it empty for the hike's date.",
-  stats: 'The stats to show, in the order of the boxes. Time is the moving time.',
-  duration: 'Length in seconds, from 1 to 60.',
-  fps: 'Frames a second, from 1 to 50.',
-  'gif-scale': 'Output pixels per drawn pixel, from 1 to the scale. A GIF scale of 1 is about a quarter of the bytes.',
-  loop: 'How many times the GIF plays: forever, once, or a number from 1 to 1000.',
-};
-// What the Auto button of an option with no default says
-const AUTO = {
-  time: "The hike's start",
-  sun: 'From the time',
-  exaggeration: 'Automatic',
-  intro: '5% of the clip',
-  hold: '15% of the clip',
-  'step-fps': 'Every frame',
-  'gif-scale': 'The pixel size',
-  'trim-start': 'None',
-  'trim-end': 'None',
-  'safe-area': "The shape's own",
-};
+// The page refuses to start when an option has no place
+{
+  const later = description.filter((option) => place(option) === 'later').map((option) => option.name);
+  const found = unplaced([...OPTIONS.keys()], Object.keys(LEFT_OUT), later);
+  const wrong = Object.entries(found).filter(([, names]) => names.length);
+  if (wrong.length) throw new Error(`the page's layout doesn't fit the options: ${wrong.map(([what, names]) => `${what} ${names.join(', ')}`).join('; ')}`);
+}
+
+const ALIASES = Object.fromEntries(description.flatMap((option) => option.aliases.map((alias) => [alias, option.name])));
+
+// A message of the tool's, with each flag named by its control's label
+export function plainMessage(message) {
+  return plain(message, ALIASES);
+}
+
 // Examples in fields that start empty
 const EXAMPLES = { 'credit-extra': 'example.com' };
 // Number fields that take whole numbers
@@ -155,7 +102,13 @@ const SEASON_ICONS = { auto: 'calendar', spring: 'sprout', summer: 'sun', autumn
 const WEATHER_ICONS = { clear: 'sun', cloudy: 'cloud-sun', overcast: 'cloud', rain: 'cloud-rain', snow: 'cloud-snow', fog: 'cloud-fog' };
 
 const linear = (min, max, step = 1) => scales.linear({ min, max, step });
-const words = (values) => values.map((value) => ({ value, text: word(value) }));
+
+// A choice's words on the page, from the layout or the value itself
+export function wordFor(name, value) {
+  return TEXT_OF[name]?.words?.[value] ?? word(value);
+}
+
+const words = (name, values) => values.map((value) => ({ value, text: wordFor(name, value) }));
 
 // The widget of each option that needs its own. A GIF's length and speed
 // end at a GIF's limits, which are lower than an MP4's
@@ -163,9 +116,9 @@ const WIDGETS = {
   aspect: (context) => shapes(context, SHAPES),
   palette: (context, option) => paletteCards(context, option.choices),
   season: (context, option) => segmented(context,
-    option.choices.map((value) => ({ value, text: word(value), icon: SEASON_ICONS[value] })), { className: 'icons' }),
+    option.choices.map((value) => ({ value, text: wordFor('season', value), icon: SEASON_ICONS[value] })), { className: 'icons' }),
   weather: (context, option) => segmented(context, [{ value: '', text: 'As recorded', icon: 'history' },
-    ...option.choices.map((value) => ({ value, text: word(value), icon: WEATHER_ICONS[value] }))], { className: 'icons' }),
+    ...option.choices.map((value) => ({ value, text: wordFor('weather', value), icon: WEATHER_ICONS[value] }))], { className: 'icons' }),
   time: (context) => slider(context, scales.day(), { rest: 720 }),
   sun: (context) => pair(context, [
     { name: 'Direction', scale: linear(0, 360), unit: '°', usual: 150 },
@@ -176,10 +129,12 @@ const WIDGETS = {
     { name: 'At least', scale: linear(0, 10000, 50), unit: 'm', usual: 500 },
   ]),
   'safe-area': (context) => margins(context),
-  background: (context, option) => segmented(context, words(option.choices), { extra: colourChoice('Colour', 'Background colour') }),
-  loop: (context, option) => segmented(context, words(option.choices), { extra: numberChoice('A number', 'Plays, a number', option.range) }),
+  background: (context, option) => segmented(context, words('background', option.choices),
+    { extra: colourChoice('A colour', 'Behind the diorama, your own colour') }),
+  loop: (context, option) => segmented(context, words('loop', option.choices),
+    { extra: numberChoice('A number', 'Plays, a number', option.range) }),
   subtitle: (context) => segmented(context, [{ value: '', text: "The hike's own" }, { value: 'none', text: 'None' }],
-    { extra: textChoice('Your own', 'Subtitle, your own words', ['none']) }),
+    { extra: textChoice('Your own', 'Line under the title, your own words', ['none']) }),
   'route-colour': (context) => colours(context),
   'route-width': (context) => segmented(context, [1, 2, 3, 4].map((value) => ({ value, text: String(value) }))),
   size: (context, option) => sizes(context, option.range),
@@ -205,7 +160,7 @@ function widgetFor(context, option) {
   if (kind === 'choice' && choices.length === 2 && choices.includes('on') && choices.includes('off')) {
     return { name: 'toggle', made: toggle(context, { on: 'on', off: 'off' }) };
   }
-  if (kind === 'choice') return { name: 'segmented', made: segmented(context, words(choices)) };
+  if (kind === 'choice') return { name: 'segmented', made: segmented(context, words(option.name, choices)) };
   if (kind === 'list') return { name: 'chips', made: chips(context, choices.filter((choice) => choice !== 'none')) };
   if (kind === 'number') {
     const step = WHOLE.includes(option.value_name) ? 1 : STEPS[option.name] ?? 0.01;
@@ -226,13 +181,12 @@ export const SERVERS = [
   { name: 'overpass-api', title: 'overpass-api.de', runs: 'Run by FOSSGIS. It is often busy.' },
 ];
 
-// Where an option goes on the page: `first`, `group`, `later` (options only
-// for MP4s) or `left-out`
+// Where an option goes on the page: `tab`, `later` (options only for MP4s)
+// or `left-out`
 export function place(option) {
   if (Object.hasOwn(LEFT_OUT, option.name)) return 'left-out';
-  if (FIRST.includes(option.name)) return 'first';
   if (!option.outputs.some((output) => ['png', 'gif'].includes(output))) return 'later';
-  return 'group';
+  return 'tab';
 }
 
 // How a change reaches the diorama: `camera`, `adjust`, `rebuild`, `file`,
@@ -248,12 +202,9 @@ export function route(name) {
   return 'live';
 }
 
-export function label(name) {
-  return LABELS[name] ?? `${name.charAt(0).toUpperCase()}${name.slice(1).replaceAll('-', ' ')}`;
-}
-
 function sentence(text) {
-  const start = text.charAt(0).toUpperCase() + text.slice(1);
+  const plainText = plainMessage(text);
+  const start = plainText.charAt(0).toUpperCase() + plainText.slice(1);
   return /[.?!]$/.test(start) ? start : `${start}.`;
 }
 
@@ -282,20 +233,22 @@ export class Control {
     const id = `option-${option.name}`;
     this.problem = element('p', { className: 'problem', id: `${id}-problem`, hidden: true });
     this.problem.setAttribute('role', 'alert');
-    const hint = element('p', { className: 'hint', id: `${id}-hint`, textContent: sentence(HINTS[this.name] ?? option.help) });
+    const text = TEXT_OF[option.name];
+    const hint = element('p', { className: 'hint', id: `${id}-hint`, textContent: text.hint ?? '', hidden: !text.hint });
     this.element = element('div', { className: 'control' });
     this.element.dataset.option = option.name;
+    const tag = route(option.name) === 'rebuild' ? 'Builds the scene again' : text.tag;
     const context = {
       option,
       id,
-      name: label(option.name),
+      name: text.label,
       title: [
-        element('span', { className: 'label-text', textContent: label(option.name) }),
-        ' ',
-        element('code', { className: 'flag', textContent: `--${option.name}` }),
+        element('span', { className: 'label-text', textContent: text.label }),
+        ...(tag ? [' ', element('span', { className: 'tag', textContent: tag })] : []),
       ],
       describedBy: `${hint.id} ${this.problem.id}`,
-      auto: AUTO[option.name],
+      auto: text.auto,
+      word: (value) => wordFor(option.name, value),
       commit: () => this.commit(),
     };
     const { name, made } = widgetFor(context, option);

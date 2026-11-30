@@ -1,8 +1,8 @@
 // Headless browser check of the web app: a GPX file dropped or chosen, the
 // sample walks, the keyboard, reduced motion, every failure the page can
-// show, the scene file it hands back, the controls, PNG and GIF downloads,
-// the settings it keeps, phone and desktop sizes with an accessibility
-// scan, touch, and memory
+// show, the scene file it hands back, the tabs, the looks and the controls,
+// PNG and GIF downloads, the settings it keeps, phone and desktop sizes with
+// an accessibility scan of each tab, touch, and memory
 //
 //   node site/test/page.mjs [chrome|edge] [--webgl] [--site DIR] [--shots DIR]
 //
@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { connect, launch, nativeDrawing, quit, sleepFor } from '../../web/test/browser.mjs';
 import { decodePng } from '../../web/test/png.mjs';
 import { SERVICE, closedPort, serve } from '../../web/test/services.mjs';
+import { placed as layoutPlaced, plain, unplaced } from '../src/scripts/layout.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const GPX = join(ROOT, 'fixtures', 'gpx', 'snowdon.gpx');
@@ -410,6 +411,33 @@ async function size(screen, text) {
 
 const sideways = () => cdp.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth');
 
+// The page's tabs, in order
+const TAB_IDS = ['scene', 'land', 'route', 'text', 'export'];
+
+// Shows a tab with its fold open, or closed
+const showTab = (tab, open = true) => cdp.evaluate(`(() => {
+  window.__controls.tab(${JSON.stringify(tab)});
+  document.querySelectorAll('details.more').forEach((details) => (details.open = ${open}));
+  return window.__controls.settled();
+})()`);
+
+// Whether the words on show name no flag, such as --scale, outside the
+// section that gives the command, with the ones found
+async function flagless() {
+  const found = await cdp.evaluate(`(() => {
+    const command = document.getElementById('command-set');
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const found = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent || command.contains(parent) || parent.closest('script, style, svg') || !parent.checkVisibility()) continue;
+      for (const match of node.textContent.matchAll(/--[a-z]/gi)) found.push(node.textContent.slice(Math.max(0, match.index - 20), match.index + 20));
+    }
+    return found;
+  })()`);
+  return [found.length === 0, found.join(' | ')];
+}
+
 // The accessibility scan's serious and critical findings, shadow roots
 // included. With --shots every finding is printed
 async function scan(rules) {
@@ -443,8 +471,9 @@ const FOCUSED = `(() => {
   const option = element.closest('[data-option]')?.dataset.option;
   const name = element.dataset.server ? 'server ' + element.dataset.server
     : element.dataset.sample ? 'sample ' + element.dataset.sample
+    : element.dataset.look ? 'look ' + element.dataset.look
     : option ? 'option ' + option + (element.type === 'checkbox' && element.closest('fieldset') ? ' ' + element.value : '')
-    : element.tagName === 'SUMMARY' ? 'group ' + element.textContent
+    : element.tagName === 'SUMMARY' ? 'fold ' + (element.parentElement.dataset.more ?? element.textContent)
     : element.id || element.tagName.toLowerCase();
   const ring = element.id === 'file' ? document.getElementById('drop') : element;
   const style = getComputedStyle(ring);
@@ -460,36 +489,44 @@ const FOCUSED = `(() => {
   };
 })()`;
 
-// Tabs through the whole page with a hike shown, opening each group on the
-// way. Every control must be reached, show its focus and not be covered
+// Tabs through the whole page with a hike shown, once for each tab, opening
+// its fold on the way. Every control must be reached, show its focus and
+// not be covered
 async function tabWalk(at, { gif = false } = {}) {
   await open();
   await cdp.evaluate(`document.querySelector('[data-sample="${samples[0].slug}"]').click()`);
   check(`${at}: the diorama shows for the walk`, await ready(), await cdp.evaluate("document.getElementById('hike').dataset.state"));
   if (gif) await chooseFormat('gif');
-  await cdp.evaluate('document.activeElement?.blur(); window.scrollTo(0, 0)');
-  const order = [];
-  const unseen = [];
-  for (let i = 0; i < 400; i++) {
-    await key('Tab', 'Tab', 9);
-    await sleepFor(30);
-    const focused = await cdp.evaluate(FOCUSED);
-    if (focused.name === 'body' || (order.length && focused.name === order[0])) break;
-    order.push(focused.name);
-    if (!focused.outline || !focused.seen || !focused.inside) {
-      unseen.push(`${focused.name}${focused.outline ? '' : ' (no outline)'}${focused.seen && focused.inside ? '' : ' (covered)'}`);
+  const orders = {};
+  for (const tab of TAB_IDS) {
+    await showTab(tab, false);
+    await cdp.evaluate('document.activeElement?.blur(); window.scrollTo(0, 0)');
+    const order = [];
+    const unseen = [];
+    for (let i = 0; i < 400; i++) {
+      await key('Tab', 'Tab', 9);
+      await sleepFor(30);
+      const focused = await cdp.evaluate(FOCUSED);
+      if (focused.name === 'body' || (order.length && focused.name === order[0])) break;
+      order.push(focused.name);
+      if (!focused.outline || !focused.seen || !focused.inside) {
+        unseen.push(`${focused.name}${focused.outline ? '' : ' (no outline)'}${focused.seen && focused.inside ? '' : ' (covered)'}`);
+      }
+      if (focused.closed) await key('Enter', 'Enter', 13, '\r');
     }
-    if (focused.closed) await key('Enter', 'Enter', 13, '\r');
+    const wanted = await cdp.evaluate(`[...document.querySelectorAll('#controls [data-option]')].filter((control) => control.offsetParent)
+      .flatMap((control) => control.dataset.kind === 'choices'
+        ? [...control.querySelectorAll('input')].map((box) => 'option ' + control.dataset.option + ' ' + box.value)
+        : ['option ' + control.dataset.option])
+      .concat([...document.querySelectorAll('[data-server]')].filter((box) => box.offsetParent).map((box) => 'server ' + box.dataset.server),
+        [...document.querySelectorAll('[data-look]')].filter((button) => button.offsetParent).map((button) => 'look ' + button.dataset.look),
+        ['tab-${tab}', 'fold ${tab}', 'remember', 'reset-all', 'diorama'])`);
+    const missed = wanted.filter((name) => !order.includes(name));
+    check(`${at}, ${tab} tab: Tab reaches every control`, missed.length === 0, missed.join(', '));
+    check(`${at}, ${tab} tab: each one shows its focus on screen`, unseen.length === 0, unseen.join(', '));
+    orders[tab] = order;
   }
-  const wanted = await cdp.evaluate(`[...document.querySelectorAll('#controls [data-option]')].filter((control) => control.offsetParent)
-    .flatMap((control) => control.dataset.kind === 'choices'
-      ? [...control.querySelectorAll('input')].map((box) => 'option ' + control.dataset.option + ' ' + box.value)
-      : ['option ' + control.dataset.option])
-    .concat([...document.querySelectorAll('[data-server]')].map((box) => 'server ' + box.dataset.server), ['remember', 'reset-all', 'diorama'])`);
-  const missed = wanted.filter((name) => !order.includes(name));
-  check(`${at}: Tab reaches every control`, missed.length === 0, missed.join(', '));
-  check(`${at}: each one shows its focus on screen`, unseen.length === 0, unseen.join(', '));
-  return order;
+  return orders;
 }
 
 // A one-finger swipe from this point, by dx and dy
@@ -522,7 +559,9 @@ try {
   await open();
   const first = await shown();
   check('first view: an empty frame and nothing to build', first.empty && first.hike === null && !first.building && !first.error);
-  check('first view: nothing is fetched but the page', state.seen.every(({ url }) => !SERVICE.test(new URL(url, ORIGIN).pathname) && !url.includes('/samples/')));
+  check('first view: nothing is fetched but the page', state.seen.every(({ url }) => !SERVICE.test(new URL(url, ORIGIN).pathname) &&
+    !url.includes('/samples/') && !url.includes('/looks/')));
+  check('first view: no flag names in its words', ...(await flagless()));
   await shot('1-empty');
 
   // A dropped GPX file
@@ -532,6 +571,8 @@ try {
   const walk = await scene();
   check('drop: the scene is built', (await cdp.evaluate('window.__scene.state')) === 'built' && walk.length > 0);
   check('drop: it shows live', await ready());
+  check('drop: the looks\' pictures load once a hike shows', await cdp.waitFor(
+    "[...document.querySelectorAll('.look img')].every((picture) => picture.complete && picture.naturalWidth === 216)", 10000));
   check('drop: the services were asked', services_asked().length > 0);
   check('drop: it plays by itself', await cdp.waitFor("window.__events.includes('isotrail-play')", 5000));
   const built = await shown();
@@ -618,6 +659,63 @@ try {
   check('controls: the left-out list is the page\'s own',
     JSON.stringify(placed.leftOut.toSorted()) === JSON.stringify(['cache-dir', 'ffmpeg', 'heading', 'offline', 'overpass-url', 'terrain-url', 'weather-url']),
     placed.leftOut.join(', '));
+  // The layout's own check, which stops the page from starting, on lists
+  // that don't fit it
+  const laidOut = layoutPlaced();
+  const fits = unplaced([...laidOut, 'crf', 'preset', ...placed.leftOut], placed.leftOut, ['crf', 'preset']);
+  check('layout: fits the options as they are', Object.values(fits).every((names) => names.length === 0), JSON.stringify(fits));
+  const unfit = unplaced([...laidOut.filter((name) => name !== 'detail'), 'crf', 'preset', 'brand-new', ...placed.leftOut], placed.leftOut, ['crf', 'preset']);
+  check('layout: names an option placed nowhere and one that is gone',
+    JSON.stringify(unfit.missing) === '["brand-new"]' && JSON.stringify(unfit.extra) === '["detail"]', JSON.stringify(unfit));
+  check('layout: a flag in a message becomes its label',
+    plain('--scale 7 doesn\'t divide it; use --scale 6 or --gif-scale=1, not walk--2') === 'pixel size 7 doesn\'t divide it; use pixel size 6 or GIF pixel size 1, not walk--2');
+
+  // The tabs: every panel in the page, one shown, and the arrow keys, Home
+  // and End move between them
+  await cdp.evaluate(`document.querySelector('[data-sample="${samples[0].slug}"]').click()`);
+  await ready();
+  const panels = () => cdp.evaluate(`({
+    selected: document.querySelector('[role="tab"][aria-selected="true"]')?.dataset.tab,
+    focused: document.activeElement?.dataset.tab,
+    shown: [...document.querySelectorAll('[role="tabpanel"]')].filter((panel) => !panel.hidden).map((panel) => panel.dataset.tab),
+    all: document.querySelectorAll('[role="tabpanel"]').length,
+  })`);
+  check('tabs: five panels in the page, Scene shown', JSON.stringify(await panels()) === JSON.stringify({ selected: 'scene', shown: ['scene'], all: 5 }),
+    JSON.stringify(await panels()));
+  await cdp.evaluate("document.getElementById('tab-scene').focus()");
+  const moves = [];
+  for (const [name, code, keyCode] of [['ArrowRight', 'ArrowRight', 39], ['ArrowRight', 'ArrowRight', 39], ['End', 'End', 35],
+    ['ArrowRight', 'ArrowRight', 39], ['ArrowLeft', 'ArrowLeft', 37], ['Home', 'Home', 36]]) {
+    await key(name, code, keyCode);
+    const now = await panels();
+    moves.push(now.selected === now.focused && JSON.stringify(now.shown) === JSON.stringify([now.selected]) ? now.selected : JSON.stringify(now));
+  }
+  check('tabs: arrows, Home and End choose and show each tab', JSON.stringify(moves) === JSON.stringify(['land', 'route', 'export', 'scene', 'export', 'scene']),
+    moves.join(', '));
+
+  // The looks: each sets the season, the weather, the time and the sun, as
+  // a hand change would, and As walked gives the first picture back
+  const looksFirst = await picture();
+  const lookState = () => cdp.evaluate(`({
+    values: ['season', 'weather', 'time', 'sun'].map((name) => window.__controls.value(name) ?? null),
+    pressed: [...document.querySelectorAll('[data-look][aria-pressed="true"]')].map((button) => button.dataset.look),
+  })`);
+  check('looks: As walked shows as chosen at first', JSON.stringify((await lookState()).pressed) === '["walked"]');
+  const pressLook = (id) => cdp.evaluate(`document.querySelector('[data-look="${id}"]').click(); window.__controls.settled()`);
+  for (const [id, values] of [['golden', [null, 'clear', null, '250,6']], ['winter', ['winter', 'snow', null, null]]]) {
+    await pressLook(id);
+    const looked = await lookState();
+    check(`looks: ${id} sets its values, and shows as chosen`, JSON.stringify(looked) === JSON.stringify({ values, pressed: [id] }), JSON.stringify(looked));
+    check(`looks: ${id} changes the picture`, (await picture()) !== looksFirst);
+  }
+  await set('time', '21:30');
+  check('looks: a hand change leaves no look chosen', JSON.stringify(await lookState()) === JSON.stringify({ values: ['winter', 'snow', '21:30', null], pressed: [] }),
+    JSON.stringify(await lookState()));
+  await pressLook('walked');
+  check('looks: As walked gives the first picture back', (await picture()) === looksFirst && JSON.stringify((await lookState()).pressed) === '["walked"]');
+  check('looks: nothing new is kept', (await cdp.evaluate('window.__controls.kept()')) === null, JSON.stringify(await cdp.evaluate('window.__controls.kept()')));
+  await cdp.evaluate('window.__controls.reset()');
+  await open();
 
   // Each control that changes a finished scene is tried on a sample walk,
   // which has paths, streams and lakes and asks no data service. The ones
@@ -779,12 +877,13 @@ try {
     caption: document.getElementById('caption').hidden ? '' : document.getElementById('caption-text').textContent,
   })`);
   check('png: text that doesn\'t fit is said as the tool says it',
-    crowded.notes.length === 1 && crowded.notes[0].startsWith("The text didn't fit the story image at --scale 12, so it has"), crowded.notes.join(' | '));
+    crowded.notes.length === 1 && crowded.notes[0].startsWith("The text didn't fit the story image at pixel size 12, so it has"), crowded.notes.join(' | '));
   check('png: a credit left out is given for the caption', crowded.caption.startsWith('©'), crowded.caption);
   await set('scale', 7);
-  check('png: a scale that doesn\'t divide the image gets the tool\'s message',
-    (await cdp.evaluate("document.getElementById('still-problem').textContent")).includes('--scale 7'),
+  check('png: a scale that doesn\'t divide the image gets the tool\'s message, naming the control',
+    (await cdp.evaluate("document.getElementById('still-problem').textContent")).startsWith('Pixel size 7 doesn'),
     await cdp.evaluate("document.getElementById('still-problem').textContent"));
+  check('png: no flag names in the messages', ...(await flagless()));
   await cdp.evaluate('window.__controls.reset()');
   await cdp.evaluate('window.__maxPixels = 1000000');
   const refused = await saves([]);
@@ -801,17 +900,26 @@ try {
 
   // GIFs: the switch, a download, a cancel, the size warning, the limit and
   // a scene that changes while one is made
-  const shownGroups = () => cdp.evaluate(`({
-    groups: [...document.querySelectorAll('details.group')].filter((group) => !group.hidden).map((group) => group.dataset.group),
-    png: !document.getElementById('download-png').hidden,
-    gif: !document.getElementById('download-gif').hidden,
-  })`);
+  const GIF_ONLY = ['duration', 'orbit', 'loop-back', 'intro', 'hold', 'pace', 'fps', 'step-fps', 'gif-scale', 'loop'];
+  const shownGroups = async () => {
+    await showTab('export');
+    return cdp.evaluate(`({
+      shown: ${JSON.stringify(GIF_ONLY)}.filter((name) => document.querySelector('[data-option="' + name + '"]').checkVisibility()),
+      note: !document.getElementById('gif-note').hidden,
+      png: !document.getElementById('download-png').hidden,
+      gif: !document.getElementById('download-gif').hidden,
+    })`);
+  };
   const asPng = await shownGroups();
-  check('gif: hidden until GIF is chosen', !asPng.groups.includes('Animation') && !asPng.groups.includes('Encoding') && asPng.png && !asPng.gif, JSON.stringify(asPng));
+  check('gif: GIF-only controls don\'t show with PNG', asPng.shown.length === 0 && asPng.note && asPng.png && !asPng.gif, JSON.stringify(asPng));
   await chooseFormat('gif');
   const asGif = await shownGroups();
-  check('gif: the switch shows the animation groups and the GIF button', asGif.groups.includes('Animation') && asGif.groups.includes('Encoding') && !asGif.png && asGif.gif,
+  check('gif: GIF-only controls show with GIF, with the GIF button', asGif.shown.length === GIF_ONLY.length && !asGif.note && !asGif.png && asGif.gif,
     JSON.stringify(asGif));
+  await chooseFormat('png');
+  await cdp.evaluate("document.getElementById('make-gif').click()");
+  check('gif: "Make a GIF instead" chooses GIF', await cdp.evaluate(`window.__controls.settled().then(() =>
+    document.querySelector('input[name="format"][value="gif"]').checked && !document.getElementById('download-gif').hidden)`));
   const pauses = () => cdp.evaluate(`['intro', 'hold'].map((name) => {
     const control = document.querySelector('[data-option="' + name + '"]');
     const auto = control.querySelector('button.auto');
@@ -881,11 +989,13 @@ try {
   check('gif: one too large for the device is refused, and says why', refusedGif.state === 'failed' &&
     (await cdp.evaluate("document.getElementById('still-problem').textContent")).includes('more than this device can hold'),
     await cdp.evaluate("document.getElementById('still-problem').textContent"));
+  check('gif: no flag names in the refusal', ...(await flagless()));
   await cdp.evaluate('delete window.__gifMaxBytes');
   await set('fps', 55);
   check('gif: a speed the tool refuses for a GIF gets its message at once',
-    (await cdp.evaluate("document.getElementById('still-problem').textContent")).includes('is too fast for a GIF'),
+    (await cdp.evaluate("document.getElementById('still-problem').textContent")).startsWith('Frames a second 55 is too fast for a GIF'),
     await cdp.evaluate("document.getElementById('still-problem').textContent"));
+  check('gif: no flag names in that message', ...(await flagless()));
   await set('fps', 10);
   await set('duration', 10);
   await downloadGifs('window.__gifs.frame > 10');
@@ -895,7 +1005,7 @@ try {
     await cdp.evaluate("document.getElementById('status').textContent"));
   await chooseFormat('png');
   const backToPng = await shownGroups();
-  check('gif: PNG hides the animation groups again', !backToPng.groups.includes('Animation') && backToPng.png && !backToPng.gif &&
+  check('gif: PNG hides the GIF-only controls again', backToPng.shown.length === 0 && backToPng.png && !backToPng.gif &&
     (await cdp.evaluate("document.getElementById('hike').getAttribute('duration')")) === null, JSON.stringify(backToPng));
   await cdp.evaluate('window.__controls.reset()');
 
@@ -904,7 +1014,7 @@ try {
   // it ends on, so that build may fail: only the number of builds counts
   await set('no-map-data', true);
   await cdp.evaluate(`(() => {
-    document.getElementById('option-detail').closest('details').open = true;
+    window.__controls.reveal('detail');
     const scenes = window.__scenes;
     const build = scenes.build.bind(scenes);
     window.__built = 0;
@@ -1129,7 +1239,7 @@ try {
   check('kept: the settings set, without the camera or the hike\'s own words',JSON.stringify(kept) === JSON.stringify({
     version: 1,
     remember: true,
-    options: { aspect: 'square', season: 'winter', paths: 'off', 'credit-extra': 'example.com', 'trim-start': '300m' },
+    options: { season: 'winter', paths: 'off', 'trim-start': '300m', 'credit-extra': 'example.com', aspect: 'square' },
     skip: ['vk-maps'],
   }), JSON.stringify(kept));
   await open(OPTIONS, { keep: true });
@@ -1146,7 +1256,7 @@ try {
   check('kept: they come back after a reload', JSON.stringify(back.values) === JSON.stringify(['square', 'winter', 'off', '300m', null, null, null, null, 'example.com']) &&
     back.shape === '1 / 1' && back.attribute === 'square' && back.box === false, JSON.stringify(back));
   check('kept: the first screen names them',
-    back.notice === 'Your settings from last time are back: Shape, Season, Paths, Your own credit line, Trim the start and Map data servers.', back.notice);
+    back.notice === 'Your settings from last time are back: Season, Paths, Map data servers, Trim the start, Your own credit line and Shape.', back.notice);
   await cdp.evaluate("document.getElementById('remember').click()");
   const off = JSON.stringify({ version: 1, remember: false });
   check('kept: turning remembering off keeps only that', JSON.stringify(await cdp.evaluate('window.__controls.kept()')) === off,
@@ -1174,7 +1284,7 @@ try {
   await open(OPTIONS, { keep: true });
   const gifBack = await cdp.evaluate(`({
     gif: document.querySelector('input[name="format"][value="gif"]').checked,
-    shown: !document.querySelector('details[data-group="Animation"]').hidden,
+    shown: !document.querySelector('[data-section="animation"]').hidden,
     duration: window.__controls.value('duration'),
     notice: document.getElementById('kept-text').textContent,
   })`);
@@ -1260,28 +1370,36 @@ try {
         frame: document.getElementById('frame').getBoundingClientRect(),
         scrolled: scrollY, height: innerHeight, focus: document.hasFocus(),
       })`));
-      await cdp.evaluate("document.querySelectorAll('#controls details').forEach((details) => (details.open = true))");
-      check(`${at}: no sideways scroll with every group open`, (await sideways()) === 0, `${await sideways()}px`);
-      check(`${at}: the page with a hike passes the accessibility scan`, ...scanned(await scan()));
-      if (text === 16) check(`${at}: the page with a hike has enough contrast in the light theme`, ...(await lightContrast()));
-      // The GIF's own controls too
+      for (const tab of TAB_IDS) {
+        await showTab(tab);
+        check(`${at}, ${tab} tab: no sideways scroll with its fold open`, (await sideways()) === 0, `${await sideways()}px`);
+        check(`${at}, ${tab} tab: passes the accessibility scan`, ...scanned(await scan()));
+        if (text === 16) check(`${at}, ${tab} tab: enough contrast in the light theme`, ...(await lightContrast()));
+        if (text === 16) check(`${at}, ${tab} tab: no flag names in its words`, ...(await flagless()));
+        await cdp.evaluate(`[...document.querySelectorAll('#panel-${tab} [data-option]')].filter((control) => control.offsetParent).at(-1)
+          .scrollIntoView({ block: 'end' })`);
+        await sleepFor(300);
+        const view = await cdp.evaluate(`(() => {
+          const { top, bottom } = document.getElementById('frame').getBoundingClientRect();
+          return { top, bottom, height: innerHeight, scrolled: scrollY };
+        })()`);
+        check(`${at}, ${tab} tab: the diorama stays in view at the last control`, view.scrolled > 0 && view.top >= 0 && view.bottom <= view.height,
+          JSON.stringify(view));
+      }
+      // The GIF's own controls too, in the Export tab
       await chooseFormat('gif');
-      await cdp.evaluate("document.querySelectorAll('#controls details').forEach((details) => (details.open = true))");
+      await showTab('export');
       check(`${at}: no sideways scroll with GIF chosen`, (await sideways()) === 0, `${await sideways()}px`);
-      check(`${at}: the page with GIF chosen passes the accessibility scan`, ...scanned(await scan()));
-      if (text === 16) check(`${at}: the page with GIF chosen has enough contrast in the light theme`, ...(await lightContrast()));
+      check(`${at}: the Export tab with GIF chosen passes the accessibility scan`, ...scanned(await scan()));
+      if (text === 16) check(`${at}: the Export tab with GIF chosen has enough contrast in the light theme`, ...(await lightContrast()));
+      if (text === 16) check(`${at}: no flag names with GIF chosen`, ...(await flagless()));
       await chooseFormat('png');
-      await cdp.evaluate("[...document.querySelectorAll('#controls [data-option]')].at(-1).scrollIntoView({ block: 'end' })");
-      await sleepFor(300);
-      const view = await cdp.evaluate(`(() => {
-        const { top, bottom } = document.getElementById('frame').getBoundingClientRect();
-        return { top, bottom, height: innerHeight, scrolled: scrollY };
-      })()`);
-      check(`${at}: the diorama stays in view at the last control`, view.scrolled > 0 && view.top >= 0 && view.bottom <= view.height, JSON.stringify(view));
+      await showTab('scene', false);
       await drop([files.photo]);
       await settled();
       check(`${at}: the error shows`, (await shown()).error?.text === 'photo.png is an image, not a GPX file.', JSON.stringify((await shown()).error));
       check(`${at}: no sideways scroll with an error`, (await sideways()) === 0, `${await sideways()}px`);
+      if (text === 16) check(`${at}: no flag names with an error`, ...(await flagless()));
       check(`${at}: the page with an error passes the accessibility scan`, ...scanned(await scan()));
       if (text === 16) check(`${at}: the page with an error has enough contrast in the light theme`, ...(await lightContrast()));
       if (text === 16) {
@@ -1292,7 +1410,7 @@ try {
       }
     }
   }
-  if (SHOTS) for (const [width, order] of Object.entries(walks)) await writeFile(join(SHOTS, `walk-${width}.json`), `${JSON.stringify(order, null, 1)}\n`);
+  if (SHOTS) for (const [width, orders] of Object.entries(walks)) await writeFile(join(SHOTS, `walk-${width}.json`), `${JSON.stringify(orders, null, 1)}\n`);
   await size(VIEWPORT, 16);
 
   // Touch on a phone: a swipe up the diorama scrolls the page, a swipe across
