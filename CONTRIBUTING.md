@@ -119,6 +119,8 @@ The page's controls are made from the tool's own option definitions. The build w
 cargo run -p isotrail-options --example describe -- site/src/options.json
 ```
 
+The page's headings use the stills' pixel font. `site/scripts/assets.mjs` turns its glyphs in `assets/fonts/` into a web font, and writes the built-in palettes' colours for the page. The build runs it before the pages, and so does `npm run dev`.
+
 While working on the pages, run `npm run dev` in `site/`. It serves the pages and reloads them as you edit. `npm run preview` serves the built site instead, and `npm run size` lists its files with their sizes.
 
 The scene check runs on the built site's page too. Its local server sends the headers from `_headers`, so a policy that blocks the page fails the check:

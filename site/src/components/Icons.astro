@@ -1,0 +1,22 @@
+---
+// Every icon in src/icons as a symbol of one hidden SVG, drawn once per page
+const files = import.meta.glob('../icons/*.svg', { query: '?raw', import: 'default', eager: true });
+
+// The drawing attributes of each file's <svg> carry over to its symbol
+const KEPT = ['viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'shape-rendering'];
+
+const symbols = Object.entries(files).map(([path, text]) => {
+  const open = text.match(/<svg([^>]*)>/)[1];
+  const attributes = Object.fromEntries(KEPT.flatMap((name) => {
+    const found = open.match(new RegExp(`\\s${name}="([^"]*)"`));
+    return found ? [[name, found[1]]] : [];
+  }));
+  // Simple Icons fill with the text colour, which they leave unset
+  if (!attributes.fill && !attributes.stroke) attributes.fill = 'currentColor';
+  const inside = text.slice(text.indexOf('>', text.indexOf('<svg')) + 1, text.lastIndexOf('</svg>')).replace(/<title>[^<]*<\/title>/, '').trim();
+  return { id: `i-${path.split('/').pop().replace('.svg', '')}`, attributes, inside };
+});
+---
+<svg class="sprite" aria-hidden="true" focusable="false">
+  {symbols.map(({ id, attributes, inside }) => <symbol id={id} {...attributes} set:html={inside} />)}
+</svg>

@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Builds the web app into site/dist: the WebAssembly renderer with stills and
 # animation frames, the scene worker, the description of every option the
-# controls are made from, then the pages. Run `npm ci` in site/ once before
+# controls are made from, then the pages with their pixel font and
+# palettes. Run `npm ci` in site/ once before
 set -eu
 cd "$(dirname "$0")/.."
 
