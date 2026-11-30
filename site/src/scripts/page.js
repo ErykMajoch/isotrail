@@ -13,10 +13,12 @@
 // ask first and that are refused
 
 import {
-  ADJUST, CAMERA, Control, FIRST, GIF_GROUPS, GROUPS, LEFT_OUT, OPTIONS, REBUILD, SHAPES, label, place, route,
-  serverBoxes,
+  ADJUST, CAMERA, Control, FIRST, GIF_GROUPS, GROUPS, LEFT_OUT, OPTIONS, PIXELS, REBUILD, SHAPES, label, place, route,
+  scalesFor, serverBoxes, typed,
 } from './controls.js';
+import { routeLength } from './length.js';
 import { Settings } from './settings.js';
+import { PALETTE_FILE } from './widgets/swatches.js';
 
 const runtime = document.body.dataset.runtime;
 const { SceneWorker } = await import(/* @vite-ignore */ `${runtime}scene/scene.js`);
@@ -52,8 +54,6 @@ const LEADS = {
 const RETRY = ['busy', 'unreachable', 'network', 'offline', 'other'];
 // Messages that offer a build without map data end with this
 const WITHOUT_MAP_DATA = 'without lakes, woods and paths';
-// The value of the palette list for a palette file
-const PALETTE_FILE = 'file';
 // Options never kept between visits: the camera follows each hike, and the
 // title, subtitle and date are its own words
 const NOT_KEPT = [...CAMERA, 'theme', 'title', 'subtitle', 'date'];
@@ -98,6 +98,8 @@ let previews = 0;
 let stillUrl;
 let adjusting = 0;
 let work = Promise.resolve();
+// The controls with a change waiting its turn
+const queued = new Set();
 // `png` or `gif`, as the switch says
 let format = 'png';
 // The GIFs being made: `{ cancelled, done }`
@@ -235,6 +237,7 @@ function makeControls() {
     if (note) body.append(Object.assign(document.createElement('p'), { className: 'group-note', textContent: note }));
     for (const option of shown) body.append(add(option));
     if (group === 'Data') body.append(servers.set);
+    if (group === OPTIONS.get('trim-start').group) details.addEventListener('toggle', () => details.open && measure());
     $('groups').append(details);
   }
   const palette = controls.get('palette');
@@ -255,10 +258,7 @@ function add(option) {
   if (route(option.name) === 'rebuild') {
     control.element.querySelector('.hint').append(' Changing it builds the scene again.');
   }
-  control.element.addEventListener('change', (event) => {
-    if (event.target.type === 'file') return;
-    queue(() => changed(control));
-  });
+  control.element.addEventListener('commit', () => queue(() => changed(control), option.name));
   return control.element;
 }
 
@@ -270,9 +270,18 @@ function valuesOf(names) {
   return Object.fromEntries(names.map((name) => [name, valueOf(name)]).filter(([, value]) => value !== undefined));
 }
 
-// One change at a time, in order
-function queue(job) {
-  work = work.then(job).catch((error) => console.error(error));
+// One change at a time, in order. A control has at most one change waiting,
+// which reads the control when its turn comes, so a held key or a quick
+// drag can't stack builds
+function queue(job, key) {
+  if (key !== undefined) {
+    if (queued.has(key)) return work;
+    queued.add(key);
+  }
+  work = work.then(() => {
+    queued.delete(key);
+    return job();
+  }).catch((error) => console.error(error));
   return work;
 }
 
@@ -291,8 +300,7 @@ async function changed(control) {
   }
   const value = control.value;
   if (AT_LEAST_ONE[name]) ticked.set(name, value);
-  const typed = ['number', 'text', 'time', 'colour'].includes(control.element.dataset.kind);
-  if (typed && value !== undefined) {
+  if (typed(control.option) && value !== undefined) {
     try {
       await scenes.check('options', { [name]: value });
     } catch (error) {
@@ -322,6 +330,7 @@ async function apply(name) {
       break;
     case 'still':
       if (name === 'size') setLive('aspect');
+      bounds();
       break;
     case 'clip':
       break;
@@ -329,6 +338,7 @@ async function apply(name) {
       setLive(name);
   }
   if (['aspect', 'size'].includes(name)) nameDownload();
+  if (['aspect', 'duration', 'fps'].includes(name)) bounds();
   await showChanges();
 }
 
@@ -355,6 +365,38 @@ function setLive(name) {
   const text = name === 'palette' && value === PALETTE_FILE ? paletteFile?.text : value;
   if (text === undefined) hike.removeAttribute(name);
   else hike.setAttribute(name, String(text));
+}
+
+// The sliders whose ends follow other settings: the scales that divide every
+// image, a GIF's scale up to the scale, the pauses up to the length, and the
+// steps a second up to the frames a second
+function bounds() {
+  const sides = sizes().length ? sizes().flat() : shapes().flatMap((shape) => PIXELS[shape] ?? []);
+  controls.get('scale').widget.track.stops(scalesFor(sides));
+  const scale = Math.max(1, Math.min(16, Math.floor(valueOf('scale') ?? controls.get('scale').default)));
+  controls.get('gif-scale').widget.track.stops(Array.from({ length: scale }, (_, at) => at + 1));
+  const length = valueOf('duration') ?? controls.get('duration').default;
+  for (const name of ['intro', 'hold']) controls.get(name).widget.track.limits(0, length);
+  controls.get('step-fps').widget.track.limits(1, valueOf('fps') ?? controls.get('fps').default);
+}
+
+// The route's length bounds the trim sliders. It is summed from the GPX file
+// at once for a dropped file, and for a sample once its options are opened
+const lengths = new Map();
+const TRIMS = ['trim-start', 'trim-end'];
+
+async function measure() {
+  const scene = current;
+  const opened = document.querySelector(`details.group[data-group="${OPTIONS.get('trim-start').group}"]`)?.open;
+  if (!scene || (!scene.file && !opened)) {
+    for (const name of TRIMS) controls.get(name).widget.track.length(undefined);
+    return;
+  }
+  const key = scene.meta.gpx ?? scene.file;
+  if (!lengths.has(key)) lengths.set(key, gpxOf(scene).then(routeLength).catch(() => undefined));
+  const metres = await lengths.get(key);
+  if (scene !== current && (current?.meta.gpx ?? current?.file) !== key) return;
+  for (const name of TRIMS) controls.get(name).widget.track.length(metres);
 }
 
 // The camera fields set the starting view, and the view starts again there
@@ -404,7 +446,10 @@ function stillOptions(first) {
   } else {
     options.aspect = first ? shapes().slice(0, 1) : shapes();
   }
-  if (options.palette === PALETTE_FILE) options.palette = paletteFile.name;
+  if (options.palette === PALETTE_FILE) {
+    if (paletteFile) options.palette = paletteFile.name;
+    else delete options.palette;
+  }
   if (themeFile) options.theme = themeFile.name;
   return options;
 }
@@ -912,6 +957,7 @@ function show({ name, download, gpx, notes = [] }) {
   $('workspace').classList.add('shown');
   choosing(false);
   reveal();
+  measure();
 }
 
 // The downloads stay in the browser's cache, so a fresh worker loses none
@@ -1104,14 +1150,9 @@ async function choosePalette(file) {
     return;
   }
   paletteFile = { name: file.name, text };
-  const list = control.input;
-  let option = list.querySelector(`option[value="${PALETTE_FILE}"]`);
-  if (!option) {
-    option = Object.assign(document.createElement('option'), { value: PALETTE_FILE });
-    list.append(option);
-  }
-  option.textContent = file.name;
-  list.value = PALETTE_FILE;
+  const colours = text.split('\n').map((line) => line.trim()).filter((line) => /^[0-9a-f]{6}$/i.test(line)).map((line) => `#${line}`);
+  control.widget.useFile(file.name, colours);
+  control.value = PALETTE_FILE;
   setLive('palette');
   await showChanges();
 }
@@ -1183,7 +1224,7 @@ async function resetAll() {
   }
   ticked.clear();
   paletteFile = undefined;
-  controls.get('palette').input.querySelector(`option[value="${PALETTE_FILE}"]`)?.remove();
+  controls.get('palette').widget.useFile(undefined);
   themeFile = undefined;
   setTheme(undefined);
   for (const { box } of servers.boxes) box.checked = true;
@@ -1191,6 +1232,7 @@ async function resetAll() {
   for (const [name] of controls) if (['live', 'camera'].includes(route(name))) setLive(name);
   setLive('aspect');
   nameDownload();
+  bounds();
   hike.reset();
   save();
   $('kept').hidden = true;
@@ -1255,6 +1297,7 @@ async function restore() {
   for (const name of back) if (route(name) === 'live') setLive(name);
   if (back.includes('size')) setLive('aspect');
   nameDownload();
+  bounds();
   save();
   const names = [...controls.keys()].filter((name) => back.includes(name)).map(label);
   if (gif) names.unshift('GIF animation');
@@ -1312,7 +1355,7 @@ window.__controls = {
   set(name, value) {
     const control = controls.get(name);
     control.value = value;
-    control.element.querySelector('input, select').dispatchEvent(new Event('change', { bubbles: true }));
+    control.commit();
     return this.settled();
   },
   value: valueOf,

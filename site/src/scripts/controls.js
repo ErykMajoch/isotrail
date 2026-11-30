@@ -4,6 +4,15 @@
 // what it is called on the page, and how a change reaches the diorama
 
 import description from '../options.json';
+import { chips, shapes } from './widgets/chips.js';
+import { element, word } from './widgets/dom.js';
+import { margins, pair } from './widgets/pair.js';
+import { colourChoice, numberChoice, segmented, textChoice } from './widgets/segmented.js';
+import { sizes } from './widgets/sizes.js';
+import { scales, slider } from './widgets/slider.js';
+import { colours, paletteCards } from './widgets/swatches.js';
+import { file, text } from './widgets/text.js';
+import { toggle } from './widgets/toggle.js';
 
 export const OPTIONS = new Map(description.map((option) => [option.name, option]));
 
@@ -52,6 +61,21 @@ export const SHAPES = {
   square: '1 / 1',
   wide: '16 / 9',
 };
+// Each shape's size in pixels
+export const PIXELS = {
+  story: [1080, 1920],
+  video: [1080, 1920],
+  portrait: [1080, 1440],
+  feed: [1080, 1350],
+  square: [1080, 1080],
+  wide: [1920, 1080],
+};
+
+// The scales that divide every one of these sides, as the tool needs
+export function scalesFor(sides) {
+  const fit = Array.from({ length: 16 }, (_, at) => at + 1).filter((scale) => sides.every((side) => side % scale === 0));
+  return fit.length ? fit : [1];
+}
 
 const LABELS = {
   aspect: 'Shape',
@@ -96,9 +120,9 @@ const LABELS = {
 // Hints that say more than the help line does on a page
 const HINTS = {
   aspect: 'For a story, a post or a wide screen. Each one ticked gives a PNG. The diorama shows the first.',
-  size: 'Sizes in pixels in place of the shapes, such as 1200x900 or 1200x900,600x450. Each one gives a PNG.',
+  size: 'Sizes in pixels in place of the shapes. Each one gives a PNG.',
   title: "Leave it empty for the hike's name.",
-  subtitle: 'A line under the title. Type none to keep a long title in one piece.',
+  subtitle: 'A line under the title. None keeps a long title in one piece.',
   date: "Leave it empty for the hike's date.",
   stats: 'The stats to show, in the order of the boxes. Time is the moving time.',
   duration: 'Length in seconds, from 1 to 60.',
@@ -106,16 +130,95 @@ const HINTS = {
   'gif-scale': 'Output pixels per drawn pixel, from 1 to the scale. A GIF scale of 1 is about a quarter of the bytes.',
   loop: 'How many times the GIF plays: forever, once, or a number from 1 to 1000.',
 };
-// What a choice with no default shows
-const UNSET = { weather: 'As recorded' };
-// Examples in fields that start empty
-const EXAMPLES = {
-  sun: '150,40', 'trim-start': '300m', 'trim-end': '1.5km', size: '1200x900', 'safe-area': '5', 'credit-extra': 'example.com',
+// What the Auto button of an option with no default says
+const AUTO = {
+  time: "The hike's start",
+  sun: 'From the time',
+  exaggeration: 'Automatic',
+  intro: '5% of the clip',
+  hold: '15% of the clip',
+  'step-fps': 'Every frame',
+  'gif-scale': 'The pixel size',
+  'trim-start': 'None',
+  'trim-end': 'None',
+  'safe-area': "The shape's own",
 };
-// The choice that shows a colour field
-const COLOUR = 'colour';
+// Examples in fields that start empty
+const EXAMPLES = { 'credit-extra': 'example.com' };
 // Number fields that take whole numbers
 const WHOLE = ['N', 'PX'];
+// Steps of the sliders for numbers with a fraction
+const STEPS = { 'block-height': 0.05, occlusion: 0.05, 'soft-shadows': 0.1, 'prop-density': 0.05, outlines: 0.1, zoom: 0.05 };
+// Units in what a slider says as it moves
+const UNITS = { DEG: '°', SECONDS: 's', X: 'x' };
+const SEASON_ICONS = { auto: 'calendar', spring: 'sprout', summer: 'sun', autumn: 'leaf', winter: 'snowflake' };
+const WEATHER_ICONS = { clear: 'sun', cloudy: 'cloud-sun', overcast: 'cloud', rain: 'cloud-rain', snow: 'cloud-snow', fog: 'cloud-fog' };
+
+const linear = (min, max, step = 1) => scales.linear({ min, max, step });
+const words = (values) => values.map((value) => ({ value, text: word(value) }));
+
+// The widget of each option that needs its own. A GIF's length and speed
+// end at a GIF's limits, which are lower than an MP4's
+const WIDGETS = {
+  aspect: (context) => shapes(context, SHAPES),
+  palette: (context, option) => paletteCards(context, option.choices),
+  season: (context, option) => segmented(context,
+    option.choices.map((value) => ({ value, text: word(value), icon: SEASON_ICONS[value] })), { className: 'icons' }),
+  weather: (context, option) => segmented(context, [{ value: '', text: 'As recorded', icon: 'history' },
+    ...option.choices.map((value) => ({ value, text: word(value), icon: WEATHER_ICONS[value] }))], { className: 'icons' }),
+  time: (context) => slider(context, scales.day(), { rest: 720 }),
+  sun: (context) => pair(context, [
+    { name: 'Direction', scale: linear(0, 360), unit: '°', usual: 150 },
+    { name: 'Height', scale: linear(-90, 90), unit: '°', usual: 40 },
+  ]),
+  padding: (context) => pair(context, [
+    { name: 'Share', scale: linear(0, 100), unit: '%', usual: 15 },
+    { name: 'At least', scale: linear(0, 10000, 50), unit: 'm', usual: 500 },
+  ]),
+  'safe-area': (context) => margins(context),
+  background: (context, option) => segmented(context, words(option.choices), { extra: colourChoice('Colour', 'Background colour') }),
+  loop: (context, option) => segmented(context, words(option.choices), { extra: numberChoice('A number', 'Plays, a number', option.range) }),
+  subtitle: (context) => segmented(context, [{ value: '', text: "The hike's own" }, { value: 'none', text: 'None' }],
+    { extra: textChoice('Your own', 'Subtitle, your own words', ['none']) }),
+  'route-colour': (context) => colours(context),
+  'route-width': (context) => segmented(context, [1, 2, 3, 4].map((value) => ({ value, text: String(value) }))),
+  size: (context, option) => sizes(context, option.range),
+  theme: (context) => file(context, '.toml,text/plain'),
+  'trim-start': (context) => slider(context, scales.distance()),
+  'trim-end': (context) => slider(context, scales.distance()),
+  detail: (context) => slider(context, scales.log({ min: 8, max: 1024, whole: true })),
+  exaggeration: (context) => slider(context, scales.log({ min: 0.1, max: 100 }), { unit: 'x', rest: 500 }),
+  scale: (context) => slider(context, scales.stops(scalesFor(PIXELS.wide)), { unit: 'x' }),
+  'gif-scale': (context) => slider(context, scales.stops([1, 2, 3]), { unit: 'x', rest: 2 }),
+  duration: (context) => slider(context, linear(1, 60, 0.5), { unit: 's' }),
+  fps: (context) => slider(context, linear(1, 50)),
+  'step-fps': (context) => slider(context, linear(1, 30), { rest: 30 }),
+  intro: (context) => slider(context, linear(0, 10, 0.1), { unit: 's', rest: 0.5 }),
+  hold: (context) => slider(context, linear(0, 10, 0.1), { unit: 's', rest: 1.5 }),
+};
+
+function widgetFor(context, option) {
+  const own = WIDGETS[option.name];
+  if (own) return { name: option.name, made: own(context, option) };
+  const { kind, choices = [], range = [] } = option;
+  if (kind === 'switch') return { name: 'toggle', made: toggle(context) };
+  if (kind === 'choice' && choices.length === 2 && choices.includes('on') && choices.includes('off')) {
+    return { name: 'toggle', made: toggle(context, { on: 'on', off: 'off' }) };
+  }
+  if (kind === 'choice') return { name: 'segmented', made: segmented(context, words(choices)) };
+  if (kind === 'list') return { name: 'chips', made: chips(context, choices.filter((choice) => choice !== 'none')) };
+  if (kind === 'number') {
+    const step = WHOLE.includes(option.value_name) ? 1 : STEPS[option.name] ?? 0.01;
+    return { name: 'slider', made: slider(context, linear(range[0], range[1], step), { unit: UNITS[option.value_name] }) };
+  }
+  return { name: 'text', made: text(context, { placeholder: EXAMPLES[option.name] ?? '' }) };
+}
+
+// Whether the tool checks a value before it is used: numbers and words that
+// can be typed. A palette file is checked when it is chosen
+export function typed(option) {
+  return option.name !== 'palette' && (['number', 'text'].includes(option.kind) || Boolean(option.open));
+}
 
 export const SERVERS = [
   { name: 'dresel', title: 'dresel.systems', runs: 'Run by Christian Dresel. It keeps no IP addresses or queries.' },
@@ -154,28 +257,23 @@ function sentence(text) {
   return /[.?!]$/.test(start) ? start : `${start}.`;
 }
 
-function element(tag, properties = {}, children = []) {
-  const made = Object.assign(document.createElement(tag), properties);
-  made.append(...children);
-  return made;
-}
-
-// The default as a value: a number for number fields, the first colour of a
-// written default such as "#d64834, or the theme's"
+// The default as a value: a number, from a written default such as 10s or
+// "2, or the theme's", or the first colour of "#d64834, or the theme's"
+// Words such as "5% of the clip" are no value: the control shows Auto
 function defaultOf(option) {
   if (Object.hasOwn(PAGE_DEFAULTS, option.name)) return PAGE_DEFAULTS[option.name];
   const given = option.default;
   if (given === null || given === undefined) return undefined;
   if (option.kind === 'number') {
-    const number = Number.parseFloat(given);
-    return Number.isFinite(number) ? number : undefined;
+    const found = /^(-?\d+(?:\.\d+)?)(?:s|, or the theme's)?$/.exec(given);
+    return found ? Number(found[1]) : undefined;
   }
   if (option.name === 'route-colour') return /#[0-9a-f]{6}/i.exec(given)?.[0];
   return given;
 }
 
 // One control: its element, and its value as the options JSON takes it,
-// `undefined` at the default
+// `undefined` at the default. A finished change fires `commit` on its element
 export class Control {
   constructor(option) {
     this.option = option;
@@ -187,132 +285,41 @@ export class Control {
     const hint = element('p', { className: 'hint', id: `${id}-hint`, textContent: sentence(HINTS[this.name] ?? option.help) });
     this.element = element('div', { className: 'control' });
     this.element.dataset.option = option.name;
-    this.element.dataset.kind = this.#widget();
-    const flag = element('code', { className: 'flag', textContent: `--${option.name}` });
-    const title = element('span', { className: 'label-text', textContent: label(option.name) });
-    if (this.element.dataset.kind === 'choices') {
-      const legend = element('legend', {}, [title, ' ', flag]);
-      this.inputs = (option.choices ?? []).filter((choice) => choice !== 'none').map((choice) => {
-        const box = element('input', { type: 'checkbox', value: choice, name: id });
-        return { box, label: element('label', { className: 'choice' }, [box, ` ${choice}`]) };
-      });
-      const set = element('fieldset', {}, [legend, ...this.inputs.map((input) => input.label)]);
-      set.setAttribute('aria-describedby', hint.id);
-      this.element.append(set, hint, this.problem);
-    } else {
-      this.input = this.#input(id);
-      this.input.setAttribute('aria-describedby', `${hint.id} ${this.problem.id}`);
-      const name = element('label', { htmlFor: id }, [title, ' ', flag]);
-      if (this.input.type === 'checkbox') {
-        this.element.append(element('label', { className: 'switch' }, [this.input, ' ', title, ' ', flag]), hint, this.problem);
-      } else if (this.colour) {
-        this.colour.setAttribute('aria-label', `${label(option.name)}, the colour`);
-        this.element.append(name, element('span', { className: 'pair' }, [this.input, ' ', this.colour]), hint, this.problem);
-      } else {
-        this.element.append(name, this.input, ...(this.words ? [this.words] : []), hint, this.problem);
-      }
-    }
+    const context = {
+      option,
+      id,
+      name: label(option.name),
+      title: [
+        element('span', { className: 'label-text', textContent: label(option.name) }),
+        ' ',
+        element('code', { className: 'flag', textContent: `--${option.name}` }),
+      ],
+      describedBy: `${hint.id} ${this.problem.id}`,
+      auto: AUTO[option.name],
+      commit: () => this.commit(),
+    };
+    const { name, made } = widgetFor(context, option);
+    this.widget = made;
+    this.inputs = made.inputs;
+    this.input = made.input;
+    this.element.dataset.widget = name;
+    // Boxes to tick, each one its own stop for the keyboard
+    this.element.dataset.kind = made.inputs ? 'choices' : name;
+    this.element.append(made.element, hint, this.problem);
     this.value = undefined;
   }
 
-  // switch, on-off, select, number, choices, colour, choice-colour, time,
-  // text or file
-  #widget() {
-    const { kind, choices = [], open } = this.option;
-    if (this.name === 'theme') return 'file';
-    if (this.name === 'route-colour') return 'colour';
-    if (this.name === 'background') return 'choice-colour';
-    if (this.name === 'time') return 'time';
-    if (kind === 'switch') return 'switch';
-    if (kind === 'choice' && !open && choices.length === 2 && choices.includes('on') && choices.includes('off')) return 'on-off';
-    if (kind === 'choice' && open) return 'text';
-    if (kind === 'choice') return 'select';
-    if (kind === 'list' && open) return 'text';
-    if (kind === 'list') return 'choices';
-    if (kind === 'number') return 'number';
-    return 'text';
-  }
-
-  #input(id) {
-    const option = this.option;
-    switch (this.element.dataset.kind) {
-      case 'switch':
-      case 'on-off':
-        return element('input', { type: 'checkbox', id });
-      case 'select': {
-        const choices = (option.choices ?? []).map((choice) => element('option', { value: choice, textContent: choice }));
-        if (this.default === undefined) choices.unshift(element('option', { value: '', textContent: UNSET[this.name] ?? 'None' }));
-        return element('select', { id }, choices);
-      }
-      case 'number': {
-        const [min, max] = option.range ?? [];
-        const input = element('input', { type: 'number', id, step: WHOLE.includes(option.value_name) ? '1' : 'any' });
-        if (min !== undefined) Object.assign(input, { min, max });
-        if (this.default === undefined && option.default) input.placeholder = option.default;
-        return input;
-      }
-      case 'colour':
-        return element('input', { type: 'color', id });
-      case 'choice-colour': {
-        const choices = [...(option.choices ?? []), COLOUR].map((choice) =>
-          element('option', { value: choice, textContent: choice === COLOUR ? 'A colour' : choice }));
-        const select = element('select', { id }, choices);
-        this.colour = element('input', { type: 'color', value: '#1e2a33' });
-        select.addEventListener('change', () => this.#showColour());
-        return select;
-      }
-      case 'time':
-        return element('input', { type: 'time', id });
-      case 'file':
-        return element('input', { type: 'file', id, accept: '.toml,text/plain' });
-      default: {
-        const input = element('input', { type: 'text', id, spellcheck: false, autocomplete: 'off' });
-        input.placeholder = option.default ?? EXAMPLES[this.name] ?? '';
-        // An open choice offers its words
-        if (option.kind === 'choice' && option.choices?.length) {
-          const list = element('datalist', { id: `${id}-words` }, option.choices.map((choice) => element('option', { value: choice })));
-          input.setAttribute('list', list.id);
-          this.words = list;
-        }
-        return input;
-      }
-    }
-  }
-
   get value() {
-    const kind = this.element.dataset.kind;
-    let value;
-    if (kind === 'switch') value = this.input.checked ? true : undefined;
-    else if (kind === 'on-off') value = this.input.checked ? 'on' : 'off';
-    else if (kind === 'choices') {
-      const picked = this.inputs.filter(({ box }) => box.checked).map(({ box }) => box.value);
-      value = picked.length ? picked.join(',') : 'none';
-    } else if (kind === 'number') value = this.input.value === '' ? undefined : Number(this.input.value);
-    else if (kind === 'choice-colour') value = this.input.value === COLOUR ? this.colour.value : this.input.value;
-    else if (kind === 'file') return undefined;
-    else value = this.input.value.trim() || undefined;
+    const value = this.widget.get();
     return value === this.default ? undefined : value;
   }
 
   set value(value) {
-    const kind = this.element.dataset.kind;
-    const shown = value ?? this.default;
-    if (kind === 'switch') this.input.checked = shown === true;
-    else if (kind === 'on-off') this.input.checked = (shown ?? 'on') === 'on';
-    else if (kind === 'choices') {
-      const picked = String(shown ?? '').split(',');
-      for (const { box } of this.inputs) box.checked = picked.includes(box.value);
-    } else if (kind === 'file') this.input.value = '';
-    else if (kind === 'choice-colour') {
-      const colour = /^#[0-9a-f]{6}$/i.test(shown ?? '');
-      this.input.value = colour ? COLOUR : shown;
-      if (colour) this.colour.value = shown.toLowerCase();
-      this.#showColour();
-    } else this.input.value = shown ?? '';
+    this.widget.set(value ?? this.default);
   }
 
-  #showColour() {
-    this.colour.hidden = this.input.value !== COLOUR;
+  commit() {
+    this.element.dispatchEvent(new Event('commit', { bubbles: true }));
   }
 
   // The tool's message under the control, or none
