@@ -7,8 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "node scripts/runtime.mjs && astro dev",
-    "build": "node scripts/runtime.mjs && astro build",
+    "dev": "node scripts/assets.mjs && node scripts/runtime.mjs && astro dev",
+    "build": "node scripts/assets.mjs && node scripts/runtime.mjs && astro build",
     "preview": "astro preview",
     "size": "node scripts/size.mjs"
   },
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "axe-core": "4.14.1",
+    "opentype.js": "2.0.0",
     "wrangler": "4.168.0"
   }
 }

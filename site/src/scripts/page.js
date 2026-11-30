@@ -28,25 +28,25 @@ history.scrollRestoration = 'manual';
 const hike = $('hike');
 
 const STEPS = {
-  elevation: 'Fetching elevation tiles',
-  'map-data': 'Fetching map data',
-  weather: 'Fetching the weather',
-  building: 'Building the scene',
+  elevation: 'Downloading the terrain',
+  'map-data': 'Downloading the map data',
+  weather: 'Checking the weather',
+  building: 'Building the diorama',
 };
-const KINDS = { elevation: 'elevation', 'map-data': 'map data', weather: 'weather' };
+const KINDS = { elevation: 'terrain', 'map-data': 'map data', weather: 'weather' };
 
 // What went wrong, in a line above the message
 const LEADS = {
-  input: "This file can't be used.",
-  usage: "An option isn't right.",
+  input: "That file won't work.",
+  usage: "One of the options isn't right.",
   'no-ground': "There's no ground to draw.",
-  'too-large': 'This route covers too much land for map data in a browser.',
-  'no-server': 'No map data server is left to ask.',
-  busy: 'A data service is busy.',
-  unreachable: "A data service can't be reached.",
+  'too-large': 'This route covers too much ground to fetch map data in a browser.',
+  'no-server': "There's no map data server left to ask.",
+  busy: 'One of the data services is busy.',
+  unreachable: "One of the data services can't be reached.",
   network: 'A download failed.',
-  offline: 'This browser is offline.',
-  other: 'The scene could not be built.',
+  offline: "You're offline.",
+  other: 'Something went wrong building the diorama.',
 };
 // Failures that may go away on another try
 const RETRY = ['busy', 'unreachable', 'network', 'offline', 'other'];
@@ -126,11 +126,42 @@ function showError(reason, text) {
   $('retry').hidden = !(last && RETRY.includes(reason));
   $('no-map-data').hidden = !(last && text.includes(WITHOUT_MAP_DATA));
   $('error').hidden = false;
+  reveal();
 }
 
 function hideError() {
   $('error').hidden = true;
 }
+
+// Scrolls the frame into view when less than half of it shows, as the start
+// column or large text can push it down
+function reveal() {
+  const { top, bottom } = $('frame').getBoundingClientRect();
+  if (Math.min(bottom, innerHeight) - Math.max(top, 0) < (bottom - top) / 2) {
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    $('frame').scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+  }
+}
+
+// The drop zone and the samples, in the controls' place while a hike shows
+function choosing(on) {
+  const shown = $('workspace').classList.contains('shown');
+  const open = on || !shown;
+  const inside = $('start').contains(document.activeElement);
+  $('start').hidden = !open;
+  $('controls').hidden = open;
+  $('after').hidden = open;
+  $('another').setAttribute('aria-expanded', String(open && shown));
+  if (open && shown) {
+    $('file').focus();
+  } else if (shown) {
+    hideError();
+    // Focus left in the hidden column goes to the hike's name
+    if (inside) $('shown').focus({ preventScroll: true });
+  }
+}
+
+$('another').addEventListener('click', () => choosing($('another').getAttribute('aria-expanded') !== 'true'));
 
 function setStep(name, count) {
   for (const item of document.querySelectorAll('.steps li')) {
@@ -158,14 +189,14 @@ function heard(event) {
       setStep(event.step, `${event.done} of ${event.total}${from}`);
     }
   } else if (event.type === 'slow') {
-    $('wait').textContent = `Still waiting for the ${KINDS[event.kind]} after ${event.seconds}s. A large area can take a minute.`;
+    $('wait').textContent = `Still waiting on the ${KINDS[event.kind]} after ${event.seconds}s. Big areas can take a minute.`;
     $('wait').hidden = false;
   } else if (event.type === 'wait') {
     setStep(event.kind);
     const server = event.why === 'busy' ? 'is busy' : "can't be reached";
     const tick = () => {
       const seconds = Math.max(0, Math.ceil((event.until - Date.now()) / 1000));
-      $('wait').textContent = `The ${KINDS[event.kind]} server ${server}. Trying again in ${seconds}s (attempt ${event.attempt} of ${event.attempts}).`;
+      $('wait').textContent = `The ${KINDS[event.kind]} server ${server}. Trying again in ${seconds}s (try ${event.attempt} of ${event.attempts}).`;
     };
     tick();
     $('wait').hidden = false;
@@ -535,8 +566,8 @@ function showFormat(chosen) {
   $('download-png').hidden = chosen === 'gif';
   $('download-gif').hidden = chosen !== 'gif' || Boolean(making);
   const word = chosen === 'gif' ? 'GIF' : 'PNG';
-  $('caption-hint').textContent = `The ${word} leaves out the data credit, so give it with your post.`;
-  $('command-what').textContent = `The same ${word} from`;
+  $('caption-hint').textContent = `The ${word} doesn't include the data credit, so add it to your post.`;
+  $('command-what').textContent = `You'll get the same ${word} from`;
   $('still-notes').setAttribute('aria-label', `Notes on the ${word}`);
   for (const name of GIF_ONLY) if (route(name) === 'live') setLive(name);
 }
@@ -731,7 +762,7 @@ function commandFiles(input) {
   const names = [input, paletteFile && valueOf('palette') === PALETTE_FILE ? paletteFile.name : undefined, themeFile?.name];
   const files = names.filter(Boolean);
   const holds = files.length > 1 ? `${files.slice(0, -1).join(', ')} and ${files.at(-1)}` : files[0];
-  return `Run it in the folder that holds ${holds}.`;
+  return `Run it from the folder with ${holds} in it.`;
 }
 
 // The command for the settings shown, while its part of the page is open
@@ -876,16 +907,11 @@ function show({ name, download, gpx, notes = [] }) {
     $('gpx').href = gpx;
     $('gpx').download = gpx.split('/').pop();
   }
-  $('after').hidden = false;
+  $('hike-row').hidden = false;
   $('showing').hidden = false;
-  $('controls').hidden = false;
   $('workspace').classList.add('shown');
-  // On a small screen or with large text, the choices can push it out of view
-  const { top, bottom } = $('frame').getBoundingClientRect();
-  if (Math.min(bottom, innerHeight) - Math.max(top, 0) < (bottom - top) / 2) {
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    $('frame').scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
-  }
+  choosing(false);
+  reveal();
 }
 
 // The downloads stay in the browser's cache, so a fresh worker loses none
@@ -907,6 +933,7 @@ async function buildScene(file, meta) {
   $('build-name').textContent = meta.name;
   $('build').hidden = false;
   $('cancel').disabled = false;
+  reveal();
   announce(`Building ${meta.name}…`);
   const key = buildKey();
   const options = buildOptions();
@@ -1167,7 +1194,7 @@ async function resetAll() {
   hike.reset();
   save();
   $('kept').hidden = true;
-  announce('Every option is back to its default.');
+  announce('Everything is back to its default.');
   await refresh();
 }
 
@@ -1233,7 +1260,7 @@ async function restore() {
   if (gif) names.unshift('GIF animation');
   if (unticked().length) names.push('Map data servers');
   if (names.length) {
-    $('kept-text').textContent = `This browser kept your settings from last time: ${list(names)}.`;
+    $('kept-text').textContent = `Your settings from last time are back: ${list(names)}.`;
     $('kept').hidden = false;
   }
 }
@@ -1258,8 +1285,8 @@ async function showCache() {
   const { bytes, entries } = size;
   window.__scene.cache = { bytes, entries };
   $('cache').textContent = entries
-    ? `This browser keeps ${(bytes / 1e6).toFixed(1)}MB of what the services answered, so a second build of the same hike downloads nothing.`
-    : 'This browser keeps what the services answer, so a second build of the same hike downloads nothing.';
+    ? `Your browser has saved ${(bytes / 1e6).toFixed(1)}MB of downloads from the data services, so the same hike builds again without downloading anything.`
+    : 'Downloads from the data services are saved in your browser, so the same hike builds again without downloading anything.';
   $('clear').hidden = entries === 0;
 }
 

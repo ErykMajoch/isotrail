@@ -121,9 +121,39 @@ async function setOffline(value) {
   }
 }
 
-async function reducedMotion(on) {
-  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : 'no-preference' }] });
+// The system's settings the page sees. Each call names every feature, as
+// the browser forgets those left out. The check runs in the dark theme
+const media = { motion: 'no-preference', scheme: 'dark' };
+async function emulate() {
+  await cdp.send('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-reduced-motion', value: media.motion },
+    { name: 'prefers-color-scheme', value: media.scheme },
+  ] });
 }
+
+async function reducedMotion(on) {
+  media.motion = on ? 'reduce' : 'no-preference';
+  await emulate();
+}
+
+async function colourScheme(scheme) {
+  media.scheme = scheme;
+  await emulate();
+}
+
+// Every Content-Security-Policy violation on every page, and the theme the
+// first frame was drawn in, which can't come before the body is read
+const violations = [];
+await cdp.send('Runtime.addBinding', { name: '__violated' });
+cdp.on('Runtime.bindingCalled', ({ name, payload }) => name === '__violated' && violations.push(payload));
+await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+  source: `document.addEventListener('securitypolicyviolation', (event) => window.__violated(event.violatedDirective + ' ' + (event.blockedURI || 'inline')));
+    requestAnimationFrame(() => (window.__firstFrame = {
+      theme: document.documentElement.dataset.theme ?? null,
+      background: getComputedStyle(document.documentElement).backgroundColor,
+    }));`,
+});
+await emulate();
 
 // The page, fresh, with every build pointed at the local services. Settings
 // kept from an earlier visit are cleared unless `keep` is set
@@ -155,9 +185,11 @@ const shown = () => cdp.evaluate(`(() => {
   };
 })()`);
 
-// Drops these files on the drop zone as a person would
+// Drops these files on the drop zone as a person would, asking for another
+// hike first when one shows
 async function drop(paths) {
   const box = await cdp.evaluate(`(() => {
+    if (document.getElementById('start').hidden) document.getElementById('another').click();
     document.getElementById('drop').scrollIntoView({ block: 'center' });
     const { x, y, width, height } = document.getElementById('drop').getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
@@ -380,16 +412,27 @@ const sideways = () => cdp.evaluate('document.documentElement.scrollWidth - docu
 
 // The accessibility scan's serious and critical findings, shadow roots
 // included. With --shots every finding is printed
-async function scan() {
+async function scan(rules) {
   await cdp.evaluate(`${AXE}\n;true`);
+  const only = rules
+    ? { type: 'rule', values: rules }
+    : { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] };
   const found = await cdp.evaluate(`axe.run(document, {
-    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] },
+    runOnly: ${JSON.stringify(only)},
   }).then(({ violations }) => violations.map(({ id, impact, nodes }) => ({ id, impact, nodes: nodes.slice(0, 3).map(({ target }) => target.flat().join(' ')) })))`);
   if (SHOTS) for (const { id, impact, nodes } of found) console.log(`     scan: ${impact} ${id} (${nodes.join(', ')})`);
   return found.filter(({ impact }) => ['serious', 'critical'].includes(impact));
 }
 
 const scanned = (found) => [found.length === 0, found.map(({ id, nodes }) => `${id}: ${nodes.join(', ')}`).join(' | ')];
+
+// The contrast part of the scan, in the light theme
+async function lightContrast() {
+  await colourScheme('light');
+  const found = await scan(['color-contrast']);
+  await colourScheme('dark');
+  return scanned(found);
+}
 
 // What has focus, in words, whether it shows an outline, and whether it is
 // on screen and not covered
@@ -847,7 +890,7 @@ try {
   check('command: the PNGs are saved', page.files.every(Boolean), JSON.stringify(page.stills.saved));
   check('command: shown for this browser\'s shell, with the files to put beside it',
     (await cdp.evaluate("document.getElementById('command').textContent")) === command.lines?.[process.platform === 'win32' ? 'powershell' : 'sh'] &&
-    (await cdp.evaluate("document.getElementById('command-files').textContent")) === "Run it in the folder that holds Tom's walk.gpx, lospec.hex and polski.toml.",
+    (await cdp.evaluate("document.getElementById('command-files').textContent")) === "Run it from the folder with Tom's walk.gpx, lospec.hex and polski.toml in it.",
     JSON.stringify(command));
   await rm(join(downloads, 'config.toml'), { force: true });
   await cdp.evaluate("document.getElementById('config-save').click()");
@@ -1039,7 +1082,7 @@ try {
   check('kept: they come back after a reload', JSON.stringify(back.values) === JSON.stringify(['square', 'winter', 'off', '300m', null, null, null, null, 'example.com']) &&
     back.shape === '1 / 1' && back.attribute === 'square' && back.box === false, JSON.stringify(back));
   check('kept: the first screen names them',
-    back.notice === 'This browser kept your settings from last time: Shape, Season, Paths, Your own credit line, Trim the start and Map data servers.', back.notice);
+    back.notice === 'Your settings from last time are back: Shape, Season, Paths, Your own credit line, Trim the start and Map data servers.', back.notice);
   await cdp.evaluate("document.getElementById('remember').click()");
   const off = JSON.stringify({ version: 1, remember: false });
   check('kept: turning remembering off keeps only that', JSON.stringify(await cdp.evaluate('window.__controls.kept()')) === off,
@@ -1072,7 +1115,7 @@ try {
     notice: document.getElementById('kept-text').textContent,
   })`);
   check('kept: the GIF comes back after a reload, and is named', gifBack.gif && gifBack.shown && gifBack.duration === 4 &&
-    gifBack.notice === 'This browser kept your settings from last time: GIF animation and Length.', JSON.stringify(gifBack));
+    gifBack.notice === 'Your settings from last time are back: GIF animation and Length.', JSON.stringify(gifBack));
   await cdp.evaluate('window.__controls.reset()');
   check('kept: reset goes back to PNG', (await cdp.evaluate('window.__controls.kept()')) === null &&
     (await cdp.evaluate(`document.querySelector('input[name="format"][value="png"]').checked`)));
@@ -1098,6 +1141,44 @@ try {
   }
   await reducedMotion(false);
 
+  // The theme: the system's until the button picks one, which is kept apart
+  // from the settings
+  await reducedMotion(true);
+  await colourScheme('light');
+  await open();
+  const DARK = 'rgb(16, 20, 31)';
+  const LIGHT = 'rgb(199, 207, 204)';
+  const theme = () => cdp.evaluate(`({
+    background: getComputedStyle(document.documentElement).backgroundColor,
+    stored: localStorage.getItem('isotrail.theme'),
+    label: document.getElementById('theme').getAttribute('aria-label'),
+  })`);
+  const light = await theme();
+  check('theme: follows a light system', light.background === LIGHT && light.stored === null && light.label === 'Switch to the dark theme', JSON.stringify(light));
+  await cdp.evaluate("document.getElementById('theme').click()");
+  const switched = await theme();
+  check('theme: the button switches to dark and keeps it', switched.background === DARK && switched.stored === 'dark' && switched.label === 'Switch to the light theme',
+    JSON.stringify(switched));
+  await set('season', 'winter');
+  const keptWith = await cdp.evaluate('window.__controls.kept()');
+  check('theme: kept apart from the settings', JSON.stringify(keptWith.options) === JSON.stringify({ season: 'winter' }) && !JSON.stringify(keptWith).includes('dark'),
+    JSON.stringify(keptWith));
+  await cdp.evaluate('window.__controls.reset()');
+  check('theme: reset leaves it', (await theme()).stored === 'dark');
+  await open(OPTIONS, { keep: true });
+  const darkFirst = await cdp.evaluate('window.__firstFrame');
+  check('theme: a kept theme shows from the first frame', darkFirst?.theme === 'dark' && darkFirst.background === DARK, JSON.stringify(darkFirst));
+  await cdp.evaluate("document.getElementById('theme').click()");
+  const followed = await theme();
+  check('theme: choosing the system\'s own follows the system again', followed.background === LIGHT && followed.stored === null, JSON.stringify(followed));
+  await colourScheme('dark');
+  await cdp.evaluate("localStorage.setItem('isotrail.theme', 'light')");
+  await open(OPTIONS, { keep: true });
+  const lightFirst = await cdp.evaluate('window.__firstFrame');
+  check('theme: a kept light theme beats a dark system from the first frame', lightFirst?.theme === 'light' && lightFirst.background === LIGHT,
+    JSON.stringify(lightFirst));
+  await reducedMotion(false);
+
   // Phone and desktop sizes, at the browser's own text size and at twice it
   await reducedMotion(true);
   const walks = {};
@@ -1108,6 +1189,7 @@ try {
       await open();
       check(`${at}: no sideways scroll on the first screen`, (await sideways()) === 0, `${await sideways()}px`);
       check(`${at}: the first screen passes the accessibility scan`, ...scanned(await scan()));
+      if (text === 16) check(`${at}: the first screen has enough contrast in the light theme`, ...(await lightContrast()));
       await cdp.evaluate(`document.querySelector('[data-sample="${samples[0].slug}"]').click()`);
       check(`${at}: the diorama shows`, await ready(), await cdp.evaluate(`JSON.stringify({
         state: document.getElementById('hike').dataset.state,
@@ -1117,6 +1199,7 @@ try {
       await cdp.evaluate("document.querySelectorAll('#controls details').forEach((details) => (details.open = true))");
       check(`${at}: no sideways scroll with every group open`, (await sideways()) === 0, `${await sideways()}px`);
       check(`${at}: the page with a hike passes the accessibility scan`, ...scanned(await scan()));
+      if (text === 16) check(`${at}: the page with a hike has enough contrast in the light theme`, ...(await lightContrast()));
       await cdp.evaluate("[...document.querySelectorAll('#controls [data-option]')].at(-1).scrollIntoView({ block: 'end' })");
       await sleepFor(300);
       const view = await cdp.evaluate(`(() => {
@@ -1129,6 +1212,7 @@ try {
       check(`${at}: the error shows`, (await shown()).error?.text === 'photo.png is an image, not a GPX file.', JSON.stringify((await shown()).error));
       check(`${at}: no sideways scroll with an error`, (await sideways()) === 0, `${await sideways()}px`);
       check(`${at}: the page with an error passes the accessibility scan`, ...scanned(await scan()));
+      if (text === 16) check(`${at}: the page with an error has enough contrast in the light theme`, ...(await lightContrast()));
       if (text === 16) walks[screen.width] = await tabWalk(at);
     }
   }
@@ -1206,7 +1290,7 @@ try {
   };
 
   await failing('a picture', () => drop([files.photo]), {
-    lead: "This file can't be used.",
+    lead: "That file won't work.",
     text: (text) => text === 'photo.png is an image, not a GPX file.',
   });
   await shot('5-error');
@@ -1231,7 +1315,7 @@ try {
 
   await cdp.evaluate(`window.__options = ${JSON.stringify(OPTIONS)}`);
   const large = await failing('too large', () => drop([files.long]), {
-    lead: 'This route covers too much land for map data in a browser.',
+    lead: 'This route covers too much ground to fetch map data in a browser.',
     text: (text) => text.includes('without lakes, woods and paths'),
   });
   check('too large: offers a build without map data', large.noMapData);
@@ -1247,7 +1331,7 @@ try {
   await cdp.evaluate("window.__skip = ['dresel', 'vk-maps', 'overpass-api']");
   await cdp.evaluate(`window.__options = ${JSON.stringify(BUILT_IN)}`);
   const none = await failing('no server', () => drop([files.walk]), {
-    lead: 'No map data server is left to ask.',
+    lead: "There's no map data server left to ask.",
     text: (text) => text.includes('without lakes, woods and paths'),
   });
   check('no server: offers a build without map data', none.noMapData);
@@ -1255,7 +1339,7 @@ try {
 
   await cdp.evaluate(`window.__options = ${JSON.stringify({ ...OPTIONS, 'overpass-url': `http://127.0.0.1:${CLOSED}/api/interpreter` })}`);
   const away = await failing('unreachable', () => drop([files.walk]), {
-    lead: "A data service can't be reached.",
+    lead: "One of the data services can't be reached.",
     text: (text) => text.startsWith(`Could not reach http://127.0.0.1:${CLOSED}`),
   });
   check('unreachable: offers another try', away.retry);
@@ -1267,7 +1351,7 @@ try {
   await cdp.evaluate('window.__scenes.clearCache()');
   await setOffline(true);
   const cut = await failing('offline', () => drop([files.walk]), {
-    lead: 'This browser is offline.',
+    lead: "You're offline.",
     text: (text) => text.startsWith("There's no network connection"),
   });
   check('offline: offers another try', cut.retry);
@@ -1302,6 +1386,7 @@ try {
   check('after them all: a dropped file still builds', (await cdp.evaluate('window.__scene.state')) === 'built' && (await scene()).equals(walk));
   check('after them all: and shows', await ready());
   check('no script error on the page', cdp.exceptions.length === 0, cdp.exceptions.join(' | '));
+  check('no Content-Security-Policy violation on any screen', violations.length === 0, [...new Set(violations)].join(' | '));
 } catch (error) {
   check('the check ran to the end', false, error.stack ?? String(error));
 } finally {

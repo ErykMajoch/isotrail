@@ -1,0 +1,5 @@
+---
+// One icon from the page's sprite, beside words that name it
+const { name, size = '' } = Astro.props;
+---
+<svg class:list={['icon', size]} aria-hidden="true" focusable="false"><use href={`#i-${name}`} /></svg>

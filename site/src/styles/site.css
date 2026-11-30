@@ -1,72 +1,117 @@
+/* The page looks like the diorama's own world: Apollo palette colours, slate
+   panels with stepped corners and a lit edge, and the stills' pixel font for
+   headings. Each colour is declared once for the dark and the light theme */
+@font-face {
+  font-family: 'isotrail monogram';
+  src: url('../monogram.woff') format('woff');
+  font-display: swap;
+}
+
 :root {
-  --ink: #1d2328;
-  --muted: #55606a;
-  --line: #c9d0d4;
-  --paper: #f6f7f5;
-  --panel: #ffffff;
-  --slate: #202e37;
-  --accent: #b8382a;
-  --focus: #1f6fb2;
-  color: var(--ink);
-  background: var(--paper);
+  color-scheme: light dark;
+  --ground: light-dark(#c7cfcc, #10141f);
+  --panel: light-dark(#ebede9, #202e37);
+  --well: light-dark(#c7cfcc, #151d28);
+  --raised: light-dark(#a8b5b2, #394a50);
+  --raised-shade: light-dark(#577277, #10141f);
+  --lit: light-dark(#ebede9, #394a50);
+  --raised-lit: light-dark(#ebede9, #577277);
+  --shade: light-dark(#a8b5b2, #10141f);
+  --text: light-dark(#10141f, #ebede9);
+  --muted: light-dark(#394a50, #a8b5b2);
+  --muted-raised: light-dark(#202e37, #c7cfcc);
+  --border: light-dark(#577277, #819796);
+  --accent: light-dark(#253a5e, #a4dddb);
+  --on-accent: light-dark(#ebede9, #10141f);
+  --problem: light-dark(#752438, #da863e);
+  --done: light-dark(#25562e, #a8ca58);
+  --primary: #e8c170;
+  --primary-lit: #e7d5b3;
+  --primary-shade: #be772b;
+  --on-primary: #10141f;
+  /* The diorama's frame and what shows in it stay slate in both themes */
+  --frame: #202e37;
+  --frame-text: #ebede9;
+  --frame-muted: #a8b5b2;
+  --pixel: 'isotrail monogram', ui-monospace, Consolas, monospace;
+  --body: system-ui, 'Segoe UI', sans-serif;
+  --cut: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+  --cut-big: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px));
+  background: var(--ground);
+  color: var(--text);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* Browsers without light-dark() get the dark theme */
+@supports not (color: light-dark(#000, #fff)) {
+  :root {
+    color-scheme: dark;
+    --ground: #10141f;
+    --panel: #202e37;
+    --well: #151d28;
+    --raised: #394a50;
+    --raised-shade: #10141f;
+    --lit: #394a50;
+    --raised-lit: #577277;
+    --shade: #10141f;
+    --text: #ebede9;
+    --muted: #a8b5b2;
+    --muted-raised: #c7cfcc;
+    --border: #819796;
+    --accent: #a4dddb;
+    --on-accent: #10141f;
+    --problem: #da863e;
+    --done: #a8ca58;
+  }
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
 }
 
 body {
-  font: 1rem/1.5 system-ui, sans-serif;
-  max-width: 60rem;
+  position: relative;
+  isolation: isolate;
+  max-width: 84rem;
   margin: 0 auto;
-  padding: 1.5rem 1rem 3rem;
+  padding: 0 1.5rem 2rem;
+  font: 1rem/1.5 var(--body);
 }
 
-h1 {
+/* A dithered band behind the header, as the diorama's sky is dithered */
+body::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 96px;
+  z-index: -1;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='96' shape-rendering='crispEdges'%3E%3Cpath fill='%23819796' d='M0 0h2v2h-2zM4 0h2v2h-2zM8 0h2v2h-2zM12 0h2v2h-2zM2 2h2v2h-2zM6 2h2v2h-2zM10 2h2v2h-2zM14 2h2v2h-2zM0 4h2v2h-2zM4 4h2v2h-2zM8 4h2v2h-2zM12 4h2v2h-2zM2 6h2v2h-2zM6 6h2v2h-2zM10 6h2v2h-2zM14 6h2v2h-2zM0 8h2v2h-2zM4 8h2v2h-2zM8 8h2v2h-2zM12 8h2v2h-2zM2 10h2v2h-2zM6 10h2v2h-2zM10 10h2v2h-2zM14 10h2v2h-2zM0 12h2v2h-2zM4 12h2v2h-2zM8 12h2v2h-2zM12 12h2v2h-2zM2 14h2v2h-2zM6 14h2v2h-2zM10 14h2v2h-2zM14 14h2v2h-2zM0 16h2v2h-2zM4 16h2v2h-2zM8 16h2v2h-2zM12 16h2v2h-2zM2 18h2v2h-2zM6 18h2v2h-2zM10 18h2v2h-2zM14 18h2v2h-2zM0 20h2v2h-2zM4 20h2v2h-2zM8 20h2v2h-2zM12 20h2v2h-2zM2 22h2v2h-2zM6 22h2v2h-2zM10 22h2v2h-2zM14 22h2v2h-2zM0 24h2v2h-2zM4 24h2v2h-2zM8 24h2v2h-2zM12 24h2v2h-2zM2 26h2v2h-2zM6 26h2v2h-2zM10 26h2v2h-2zM14 26h2v2h-2zM0 28h2v2h-2zM4 28h2v2h-2zM8 28h2v2h-2zM12 28h2v2h-2zM2 30h2v2h-2zM6 30h2v2h-2zM10 30h2v2h-2zM14 30h2v2h-2zM0 32h2v2h-2zM8 32h2v2h-2zM4 36h2v2h-2zM12 36h2v2h-2zM0 40h2v2h-2zM8 40h2v2h-2zM4 44h2v2h-2zM12 44h2v2h-2zM0 48h2v2h-2zM8 48h2v2h-2zM4 52h2v2h-2zM12 52h2v2h-2zM0 56h2v2h-2zM8 56h2v2h-2zM4 60h2v2h-2zM12 60h2v2h-2zM0 64h2v2h-2zM8 72h2v2h-2zM0 80h2v2h-2zM8 88h2v2h-2z'/%3E%3C/svg%3E") 0 0 / 16px 96px repeat-x;
+  opacity: 0.22;
+}
+
+h1,
+h2,
+p {
   margin: 0;
-  font-size: 2rem;
-}
-
-h2 {
-  font-size: 1.1rem;
-  margin: 0 0 0.5rem;
-}
-
-header p {
-  margin: 0.25rem 0 1.5rem;
-  color: var(--muted);
-}
-
-button {
-  font: inherit;
-  color: inherit;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 0.4rem 0.9rem;
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: var(--muted);
-}
-
-button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-button:focus-visible,
-a:focus-visible,
-summary:focus-visible,
-.controls input:focus-visible,
-.controls select:focus-visible,
-.showing input:focus-visible,
-.format input:focus-visible,
-.controls input[type='time']:focus,
-.drop:has(input:focus-visible) {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
 }
 
 a {
-  color: var(--focus);
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 [hidden] {
@@ -82,31 +127,234 @@ a {
   white-space: nowrap;
 }
 
-.start {
+/* The pixel font, at whole multiples of its 12-pixel size */
+.pixel {
+  font-family: var(--pixel);
+  font-weight: 400;
+  font-size: 1.5rem;
+  font-size: max(12px, round(down, 1.5rem, 12px));
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.pixel.big {
+  font-size: 2.25rem;
+  font-size: max(12px, round(down, 2.25rem, 12px));
+}
+
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+svg.icon {
+  display: block;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+}
+
+svg.icon.large {
+  width: 3rem;
+  height: 3rem;
+}
+
+svg.icon.huge {
+  width: 4rem;
+  height: 4rem;
+}
+
+/* Surfaces with stepped corners: the shape is drawn behind the element, so
+   its own focus outline isn't cut off */
+.cut,
+button,
+.github {
+  position: relative;
+  isolation: isolate;
+}
+
+.cut::before,
+button::before,
+.github::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--bg, var(--panel));
+  clip-path: var(--corner, var(--cut-big));
+  box-shadow: inset 0 2px 0 var(--top, var(--lit)), inset 0 -2px 0 var(--bottom, var(--shade));
+}
+
+/* Buttons, and the link that looks like one */
+button,
+.github {
+  --bg: var(--raised);
+  --top: var(--raised-lit);
+  --bottom: var(--raised-shade);
+  --corner: var(--cut);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.375rem 0.875rem;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 600 0.9375rem/1.2 var(--body);
+  cursor: pointer;
+}
+
+button:hover::before,
+.github:hover::before {
+  box-shadow: inset 0 2px 0 var(--top, var(--lit)), inset 0 -2px 0 var(--bottom, var(--shade)), inset 0 0 0 2px var(--accent);
+}
+
+button:active {
+  transform: translateY(2px);
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+  transform: none;
+}
+
+button.primary {
+  --bg: var(--primary);
+  --top: var(--primary-lit);
+  --bottom: var(--primary-shade);
+  color: var(--on-primary);
+}
+
+button.square {
+  width: 2.75rem;
+  padding: 0;
+}
+
+button svg.icon,
+.github svg.icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.github {
+  text-decoration: none;
+}
+
+/* A button inside a sentence reads as a link */
+button.link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+button.link::before {
+  content: none;
+}
+
+button.link:active {
+  transform: none;
+}
+
+button[aria-expanded='true'] {
+  --bg: var(--accent);
+  --top: var(--accent);
+  --bottom: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Header: the name and the links on one row, the line under them on a
+   phone, and between them on a wider screen */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.875rem 0;
+}
+
+.tagline {
+  order: 1;
+  flex: 1 1 100%;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.links {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+@media (min-width: 48rem) {
+  .tagline {
+    order: 0;
+    flex: 1 1 auto;
+    width: 0;
+  }
+}
+
+/* The page: on narrow screens one column, the start column first; on wide
+   ones the diorama on the left, with the start column or the controls beside
+   it */
+.workspace {
   display: grid;
-  grid-template-columns: 3fr 2fr;
-  gap: 1.5rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
   align-items: start;
 }
 
+.start,
+.stage,
+.after,
+.controls {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.start {
+  display: grid;
+  gap: 1rem;
+}
+
+.kept {
+  padding: 0.75rem 1rem;
+  color: var(--muted);
+}
+
+.kept button {
+  min-height: 2rem;
+  margin-left: 0.25rem;
+  padding: 0.25rem 0.625rem;
+  font-size: 0.8125rem;
+}
+
 .drop {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.5rem;
-  min-height: 9rem;
-  padding: 1.25rem;
-  border: 2px dashed var(--muted);
-  border-radius: 10px;
-  background: var(--panel);
+  display: grid;
+  justify-items: center;
+  gap: 0.625rem;
+  padding: 1.5rem 1rem;
   text-align: center;
+  outline: 2px dashed var(--border);
+  outline-offset: -0.625rem;
   cursor: pointer;
 }
 
 .drop:hover,
 .drop.over {
-  border-color: var(--accent);
-  background: #fbf1ef;
+  --bg: var(--well);
+  outline-color: var(--accent);
+}
+
+.drop:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .drop input {
@@ -116,35 +364,64 @@ a {
   opacity: 0;
 }
 
-.drop-title {
-  font-weight: 600;
-  font-size: 1.15rem;
+.drop svg {
+  color: var(--accent);
+}
+
+.drop-choose {
+  --bg: var(--raised);
+  --top: var(--raised-lit);
+  --bottom: var(--raised-shade);
+  --corner: var(--cut);
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.375rem 0.875rem;
+  font: 600 0.9375rem/1.2 var(--body);
 }
 
 .drop-note,
-.note {
+.note,
+.hint {
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
-.samples p {
-  margin: 0 0 0.5rem;
+.samples {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
 }
 
 .samples ul {
-  list-style: none;
-  margin: 0 0 0.5rem;
-  padding: 0;
   display: grid;
-  gap: 0.5rem;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .sample {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 0.5rem;
+  justify-content: stretch;
   width: 100%;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
   text-align: left;
+}
+
+.sample svg.icon {
+  grid-row: span 2;
+  width: 1rem;
+  height: 1rem;
+  color: transparent;
+}
+
+.sample:hover svg.icon,
+.sample:focus-visible svg.icon {
+  color: var(--accent);
 }
 
 .sample-name {
@@ -152,148 +429,217 @@ a {
 }
 
 .sample-where {
-  color: var(--muted);
-  font-size: 0.9rem;
+  grid-column: 2;
+  color: var(--muted-raised);
+  font-size: 0.8125rem;
 }
 
-.build,
-.error {
-  margin-top: 1.5rem;
-  padding: 1rem 1.25rem;
-  border-radius: 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+/* The diorama, the hike's name and what goes with it */
+.stage {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
 }
 
-.steps {
-  margin: 0 0 0.5rem;
-  padding-left: 1.5rem;
-}
-
-.steps li[data-state='next'] {
-  color: var(--muted);
-}
-
-.steps li[data-state='now'] .step-name {
-  font-weight: 600;
-}
-
-.steps li[data-state='done']::marker {
-  content: '✓ ';
-}
-
-.step-count {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.wait {
-  margin: 0 0 0.5rem;
-}
-
-.error {
-  border-color: var(--accent);
-}
-
-.error p {
-  margin: 0 0 0.5rem;
-}
-
-.error-lead {
-  font-weight: 600;
-}
-
-.actions {
+.hike-row {
   display: flex;
-  gap: 0.5rem;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
 }
 
-.controls .actions {
-  align-items: flex-start;
-  gap: 0.75rem 1.5rem;
-  margin: 1rem 0;
-}
-
-.remember {
-  margin: 0.4rem 0 0;
-  flex: 1 1 16rem;
-}
-
-.remember .switch {
-  display: block;
-}
-
-.remember .hint {
-  display: block;
-}
-
-.workspace {
-  margin-top: 1.5rem;
+.shown {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .frame {
+  --bg: var(--frame);
+  --top: #394a50;
+  --bottom: #10141f;
   position: relative;
+  isolation: isolate;
+  display: grid;
   aspect-ratio: var(--shape, 16 / 9);
   width: min(100%, calc(75vh * var(--shape, 16 / 9)));
   margin-inline: auto;
-  border-radius: 10px;
-  background: var(--slate);
-  overflow: hidden;
+  color: var(--frame-text);
 }
 
-.empty {
+.frame::before {
+  content: '';
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  margin: 0;
-  padding: 1rem;
-  color: #c9d3d8;
-  text-align: center;
+  z-index: -1;
+  background: var(--frame);
+  clip-path: var(--cut-big);
+  box-shadow: inset 0 2px 0 var(--top), inset 0 -2px 0 var(--bottom);
 }
 
-isotrail-hike {
-  display: block;
-  width: 100%;
-  height: 100%;
+.frame > * {
+  grid-area: 1 / 1;
 }
 
-/* The live view or the finished still, with its text, in the same place */
-.showing {
-  display: flex;
-  justify-content: center;
-  gap: 0.25rem;
-  margin: 0 0 0.5rem;
-  padding: 0;
-  border: 0;
-}
-
-.showing label {
-  padding: 0.2rem 0.7rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
-  cursor: pointer;
-}
-
-.showing label:has(input:checked) {
-  border-color: var(--muted);
-  font-weight: 600;
-}
-
+isotrail-hike,
 .still,
 .still-failed {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  clip-path: var(--cut-big);
+}
+
+isotrail-hike {
+  display: block;
+}
+
+.empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.75rem;
+  padding: 1rem;
+  color: var(--frame-muted);
+  text-align: center;
+}
+
+.empty .pixel {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--frame-text);
+}
+
+/* A build or an error shows in the frame, over anything in it */
+.frame:has(> .card:not([hidden])) > :not(.card) {
+  visibility: hidden;
+}
+
+.card {
+  position: relative;
+  isolation: isolate;
+  z-index: 1;
+  display: grid;
+  gap: 0.75rem;
+  place-self: center;
+  width: min(100% - 2rem, 28rem);
+  margin: 1rem 0;
+  padding: 1rem;
+  color: var(--frame-text);
+}
+
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #151d28;
+  clip-path: var(--cut-big);
+  box-shadow: inset 0 2px 0 #10141f, inset 0 -2px 0 #394a50;
+}
+
+.card button {
+  --bg: #394a50;
+  --top: #577277;
+  --bottom: #10141f;
+  color: #ebede9;
+}
+
+.card button.primary {
+  --bg: var(--primary);
+  --top: var(--primary-lit);
+  --bottom: var(--primary-shade);
+  color: var(--on-primary);
+}
+
+.card button:hover::before {
+  box-shadow: inset 0 2px 0 var(--top), inset 0 -2px 0 var(--bottom), inset 0 0 0 2px #a4dddb;
+}
+
+.card :focus-visible {
+  outline-color: #a4dddb;
+}
+
+.steps {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li {
+  display: grid;
+  grid-template-columns: 1rem auto 1fr;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--frame-muted);
+}
+
+.steps svg.icon {
+  display: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+.steps li[data-state='done'] {
+  color: var(--frame-text);
+}
+
+.steps li[data-state='done'] svg.done {
+  display: block;
+  color: #a8ca58;
+}
+
+.steps li[data-state='now'] {
+  color: var(--frame-text);
+  font-weight: 600;
+}
+
+.steps li[data-state='now'] svg.now {
+  display: block;
+  color: #a4dddb;
+}
+
+.steps .step-name {
+  grid-column: 2;
+}
+
+.step-count {
+  color: var(--frame-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.wait {
+  color: #e8c170;
+  font-size: 0.875rem;
+}
+
+.error-lead {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #e8c170;
+}
+
+.error-lead svg.icon {
+  width: 2rem;
+  height: 2rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .still {
   object-fit: contain;
   image-rendering: pixelated;
-  background: var(--slate);
+  background: var(--frame);
 }
 
 .still-failed {
@@ -301,9 +647,8 @@ isotrail-hike {
   place-items: center;
   margin: 0;
   padding: 1rem;
-  box-sizing: border-box;
-  background: var(--slate);
-  color: #c9d3d8;
+  background: var(--frame);
+  color: var(--frame-muted);
   text-align: center;
 }
 
@@ -311,105 +656,118 @@ isotrail-hike {
   opacity: 0.7;
 }
 
-/* Once a hike shows on a narrow screen, the diorama stays at the top while
-   the controls scroll under it */
-.workspace.shown .stage {
-  display: contents;
+/* Live diorama or still */
+.showing,
+.format {
+  --bg: var(--well);
+  --top: var(--shade);
+  --bottom: var(--well);
+  --corner: var(--cut);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  border: 0;
 }
 
-.workspace.shown .view {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: 0.5rem 0;
-  background: var(--paper);
-  border-bottom: 1px solid var(--line);
+.showing::before,
+.format::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--well);
+  clip-path: var(--cut);
 }
 
-.workspace.shown .frame {
-  width: min(100%, calc(40svh * var(--shape, 16 / 9)));
-}
-
-html:has(.workspace.shown) {
-  scroll-padding-top: calc(40svh + 4rem);
-}
-
-.kept {
-  margin: 1.5rem 0 0;
+.showing label,
+.format label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.5rem;
+  padding: 0.25rem 0.75rem;
   color: var(--muted);
+  font: 600 0.875rem/1.2 var(--body);
+  cursor: pointer;
 }
 
-.kept button {
-  padding: 0.2rem 0.6rem;
-  margin-left: 0.25rem;
+.showing label:has(input:checked),
+.format label:has(input:checked) {
+  isolation: isolate;
+  color: var(--on-accent);
 }
 
-.after p {
-  margin: 0.5rem 0;
+.showing label:has(input:checked)::before,
+.format label:has(input:checked)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--accent);
+  clip-path: var(--cut);
 }
 
-.shown {
+/* The radio covers its whole label, so its focus ring goes round the label */
+.showing input,
+.format input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  appearance: none;
+  cursor: pointer;
+}
+
+.format legend {
+  float: left;
+  align-self: center;
+  margin: 0 0.5rem;
+  padding: 0;
+  color: var(--text);
   font-weight: 600;
+  font-size: 0.875rem;
+}
+
+/* Under the diorama */
+.after {
+  display: grid;
+  gap: 0.75rem;
 }
 
 .notes {
-  margin: 0.5rem 0;
+  margin: 0;
   padding-left: 1.25rem;
 }
 
 .files {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 1.5rem;
-  flex-wrap: wrap;
-}
-
-/* PNG stills or GIF animations */
-.format {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-  margin: 0.75rem 0 0.25rem;
-  padding: 0;
-  border: 0;
-}
-
-.format legend {
-  float: left;
-  margin-right: 0.25rem;
-  padding: 0;
 }
 
 .gif-making {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem 1rem;
-  margin: 0.5rem 0;
 }
 
 .gif-making progress {
   flex: 1 1 10rem;
   max-width: 20rem;
-}
-
-.gif-making button {
-  padding: 0.2rem 0.6rem;
+  accent-color: var(--accent);
 }
 
 .gif-confirm {
-  margin: 0.5rem 0;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
-}
-
-.gif-confirm .actions {
-  display: flex;
+  display: grid;
   gap: 0.5rem;
-  flex-wrap: wrap;
+  padding: 0.75rem;
+  border: 2px solid var(--problem);
 }
 
 .caption .hint {
@@ -417,12 +775,7 @@ html:has(.workspace.shown) {
 }
 
 .caption button {
-  padding: 0.2rem 0.6rem;
   margin-left: 0.25rem;
-}
-
-.command {
-  margin: 0.75rem 0;
 }
 
 .command summary {
@@ -430,10 +783,14 @@ html:has(.workspace.shown) {
   cursor: pointer;
 }
 
+.command > * + * {
+  margin-top: 0.5rem;
+}
+
 .command .shell {
-  border: 0;
   margin: 0.5rem 0;
   padding: 0;
+  border: 0;
 }
 
 .command .shell legend {
@@ -446,61 +803,71 @@ html:has(.workspace.shown) {
 }
 
 .command pre {
-  margin: 0.5rem 0;
   padding: 0.5rem 0.75rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background: var(--well);
+  box-shadow: inset 0 0 0 2px var(--border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.command .actions {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.control .pair {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.control .pair select {
-  width: auto;
-}
-
+/* The controls, themed as they are until they get widgets of their own */
 .controls {
-  margin-top: 1.5rem;
-}
-
-.controls > .note {
-  margin: 0 0 1rem;
-}
-
-.first {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr));
-  gap: 1rem 1.5rem;
-  margin-bottom: 1rem;
+  gap: 1rem;
+  padding: 1rem;
+  accent-color: var(--accent);
 }
 
-.group {
-  border-top: 1px solid var(--line);
-  padding: 0.5rem 0;
+.controls .actions {
+  align-items: flex-start;
+  gap: 0.75rem 1.5rem;
 }
 
-.group summary {
-  font-weight: 600;
-  cursor: pointer;
-  padding: 0.25rem 0;
+.remember {
+  flex: 1 1 16rem;
+  margin-top: 0.4rem;
 }
 
+.remember .switch,
+.remember .hint {
+  display: block;
+}
+
+.first,
 .group-body {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr));
   gap: 1rem 1.5rem;
-  padding: 0.5rem 0 1rem;
+}
+
+.groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.group > summary {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.group > summary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--well);
+  clip-path: var(--cut);
+}
+
+.group-body {
+  padding: 1rem 0 0.5rem;
 }
 
 .group-note,
@@ -509,16 +876,15 @@ html:has(.workspace.shown) {
 }
 
 .group-note {
-  margin: 0;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 .control label,
 .control legend {
   display: block;
-  font-weight: 600;
   padding: 0;
+  font-weight: 600;
 }
 
 .control .switch,
@@ -537,14 +903,14 @@ html:has(.workspace.shown) {
 
 .control fieldset,
 .servers {
-  border: 0;
   margin: 0;
   padding: 0;
+  border: 0;
 }
 
 .servers legend {
-  font-weight: 600;
   padding: 0;
+  font-weight: 600;
 }
 
 .server {
@@ -558,13 +924,13 @@ html:has(.workspace.shown) {
 
 .server .hint {
   display: block;
-  margin: 0 0 0 1.6rem;
+  margin-left: 1.6rem;
 }
 
 .flag {
-  font-weight: 400;
-  font-size: 0.8rem;
   color: var(--muted);
+  font-weight: 400;
+  font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
 
@@ -572,16 +938,21 @@ html:has(.workspace.shown) {
 .control input[type='number'],
 .control input[type='time'],
 .control select {
-  font: inherit;
   width: 100%;
   max-width: 16rem;
+  min-height: 2.75rem;
   margin-top: 0.25rem;
-  padding: 0.3rem 0.4rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--panel);
-  color: inherit;
-  box-sizing: border-box;
+  padding: 0.375rem 0.625rem;
+  border: 0;
+  background: var(--well);
+  box-shadow: inset 0 0 0 2px var(--border);
+  color: var(--text);
+  font: inherit;
+}
+
+.control input::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 
 .control input[type='file'] {
@@ -590,21 +961,35 @@ html:has(.workspace.shown) {
 }
 
 .control input[type='color'] {
-  margin-top: 0.25rem;
   width: 4rem;
-  height: 2rem;
+  height: 2.75rem;
+  margin-top: 0.25rem;
+}
+
+.control .pair {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.control .pair select {
+  width: auto;
+}
+
+.control input[type='time']:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .hint {
-  margin: 0.25rem 0 0;
-  color: var(--muted);
-  font-size: 0.85rem;
+  margin-top: 0.25rem;
 }
 
 .problem {
-  margin: 0.25rem 0 0;
-  color: var(--accent);
-  font-size: 0.9rem;
+  margin-top: 0.25rem;
+  color: var(--problem);
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .palette-file {
@@ -612,79 +997,153 @@ html:has(.workspace.shown) {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.5rem;
-  margin: 0.4rem 0 0;
 }
 
 .palette-file .hint {
   margin: 0;
 }
 
-.palette-file button,
-#theme-remove {
-  padding: 0.2rem 0.6rem;
-}
-
-#theme-remove {
-  margin-top: 0.4rem;
-}
-
 footer {
-  margin-top: 2.5rem;
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 2px solid var(--panel);
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 footer button {
-  padding: 0.2rem 0.6rem;
   margin-left: 0.25rem;
+  white-space: nowrap;
+}
+
+/* Narrow screens: once a hike shows, the diorama stays at the top while the
+   controls scroll under it */
+.workspace.shown .stage {
+  display: contents;
+}
+
+.workspace.shown .view {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 0.5rem 0;
+  background: var(--ground);
+}
+
+.workspace.shown .frame {
+  width: min(100%, calc(40svh * var(--shape, 16 / 9)));
+}
+
+/* A build or an error can make the frame taller than the screen's share */
+.workspace.shown .view:has(.card:not([hidden])) {
+  position: static;
+}
+
+html:has(.workspace.shown) {
+  scroll-padding-top: calc(40svh + 4rem);
 }
 
 @media (max-width: 40rem) {
-  .start {
-    grid-template-columns: 1fr;
+  body {
+    padding: 0 0.75rem 2rem;
   }
 }
 
-/* Wide screens: the diorama on the left, the controls beside it */
+/* Wide screens */
 @media (min-width: 64rem), (orientation: landscape) and (min-width: 40rem) {
-  body {
-    max-width: 84rem;
-  }
-
-  .frame {
-    width: min(100%, calc(60vh * var(--shape, 16 / 9)));
-  }
-
-  html:has(.workspace.shown) {
-    scroll-padding-top: auto;
-  }
-
-  .workspace.shown {
-    display: grid;
+  .workspace {
     grid-template-columns: minmax(0, 3fr) minmax(min(20rem, 100%), 2fr);
-    gap: 2rem;
-    align-items: start;
+    grid-template-areas: 'stage side';
+    gap: 1.5rem;
   }
 
+  .stage,
   .workspace.shown .stage {
-    display: block;
+    display: grid;
+    grid-area: stage;
     position: sticky;
     top: 0;
     padding-top: 0.5rem;
+  }
+
+  .start,
+  .controls {
+    grid-area: side;
+    padding-top: 0.5rem;
+  }
+
+  .controls {
+    padding-top: 1rem;
+  }
+
+  .frame {
+    width: min(100%, calc((100svh - 12rem) * var(--shape, 16 / 9)));
   }
 
   .workspace.shown .view {
     position: static;
     padding: 0;
     background: none;
-    border: 0;
   }
 
   .workspace.shown .frame {
     width: min(100%, calc((100svh - 12rem) * var(--shape, 16 / 9)));
   }
 
-  .workspace.shown .controls {
-    margin-top: 0;
+  html:has(.workspace.shown) {
+    scroll-padding-top: auto;
+  }
+}
+
+@media (forced-colors: active) {
+  .cut::before,
+  button::before,
+  .frame::before,
+  .card::before,
+  .group > summary::before,
+  .showing::before,
+  .format::before {
+    border: 1px solid CanvasText;
+    clip-path: none;
+  }
+
+  .showing label:has(input:checked)::before,
+  .format label:has(input:checked)::before {
+    background: Highlight;
+    clip-path: none;
+  }
+
+  .showing label:has(input:checked),
+  .format label:has(input:checked),
+  button[aria-expanded='true'] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .control input[type='text'],
+  .control input[type='number'],
+  .control input[type='time'],
+  .control select,
+  .command pre {
+    border: 1px solid CanvasText;
+  }
+
+  svg.icon {
+    forced-color-adjust: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+
+  button:active {
+    transform: none;
   }
 }
