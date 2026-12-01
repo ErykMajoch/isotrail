@@ -102,19 +102,22 @@ import '../styles/site.css';
           </div>
         </div>
       </section>
-      <div class="after" id="after" hidden>
+      <div class="about" id="about" hidden>
+        <p class="note">Drag it around, hold Ctrl and scroll (or pinch) to zoom, and press play to watch the route draw itself.</p>
         <ul class="notes" id="notes" aria-label="Notes on this scene"></ul>
-        <fieldset class="format" id="format">
-          <legend>Save as</legend>
-          <label><input type="radio" name="format" value="png" checked> PNG still</label>
-          <label><input type="radio" name="format" value="gif"> GIF animation</label>
-        </fieldset>
-        <p class="files">
-          <button type="button" class="primary" id="download-png">Download the PNG</button>
-          <button type="button" class="primary" id="download-gif" hidden>Download the GIF</button>
-          <a id="download">Download the scene file</a>
-          <a id="gpx" hidden>Download the sample's GPX file</a>
-        </p>
+      </div>
+      <section class="save cut" id="save" aria-label="Save" hidden>
+        <div class="row">
+          <fieldset class="format" id="format">
+            <legend class="visually-hidden">Save as</legend>
+            <label><input type="radio" name="format" value="png" checked> PNG<span class="long"> still</span></label>
+            <label><input type="radio" name="format" value="gif"> GIF<span class="long"> animation</span></label>
+          </fieldset>
+          <span class="spacer"></span>
+          <button type="button" class="primary" id="download-png"><Icon name="download" /><span class="words">Download the PNG</span></button>
+          <button type="button" class="primary" id="download-gif" hidden><Icon name="download" /><span class="words">Download the GIF</span></button>
+        </div>
+        <p class="what" id="save-what"></p>
         <div class="gif-making" id="gif-making" hidden>
           <progress id="gif-bar" max="1" aria-labelledby="gif-count"></progress>
           <span id="gif-count"></span>
@@ -135,28 +138,7 @@ import '../styles/site.css';
           <button type="button" id="caption-copy">Copy the credit</button>
           <span class="hint" id="caption-hint">The PNG doesn't include the data credit, so add it to your post.</span>
         </p>
-        <details class="command" id="command-set">
-          <summary>Make this on your own computer</summary>
-          <p class="hint"><span id="command-what">You'll get the same PNG from</span> <a href="https://github.com/ErykMajoch/isotrail#installation">the command-line tool</a>.</p>
-          <fieldset class="shell">
-            <legend>Your shell</legend>
-            <label><input type="radio" name="shell" value="sh"> sh, on macOS and Linux</label>
-            <label><input type="radio" name="shell" value="powershell"> PowerShell, on Windows</label>
-          </fieldset>
-          <pre><code id="command"></code></pre>
-          <p class="actions"><button type="button" id="command-copy">Copy the command</button></p>
-          <p class="hint" id="command-files"></p>
-          <p class="hint" id="command-note" hidden>Windows PowerShell 5.1 would mangle part of this line, so use the config file below or PowerShell 7.</p>
-          <p>Or save your settings as a config file in the same folder and run:</p>
-          <pre><code id="command-config"></code></pre>
-          <p class="actions">
-            <button type="button" id="config-save">Save as config</button>
-            <button type="button" id="config-copy">Copy the command</button>
-          </p>
-          <p class="problem" id="command-problem" role="alert" hidden></p>
-        </details>
-        <p class="note">Drag it around, hold Ctrl and scroll (or pinch) to zoom, and press play to watch the route draw itself.</p>
-      </div>
+      </section>
     </div>
 
     <section class="controls" id="controls" aria-labelledby="controls-title" hidden>
@@ -174,6 +156,38 @@ import '../styles/site.css';
             <summary><Icon name="chevron-right" />More options <span class="count"></span></summary>
             <div class="inside" data-tier="more" data-tab={tab.id}></div>
           </details>
+          {at === TABS.length - 1 && (
+            <details class="more ways" id="command-set" data-more="ways">
+              <summary><Icon name="chevron-right" />Other ways to save <span class="count"></span></summary>
+              <div class="inside">
+                <p class="way" id="way-scene"><a id="download">Download the scene file</a> <span class="hint">It draws this hike again, here or in the command-line tool, with nothing to download.</span></p>
+                <p class="way" id="way-gpx" hidden><a id="gpx">Download the sample's GPX file</a> <span class="hint">The walk itself, to build it again with your own settings.</span></p>
+                <div class="way command">
+                  <h3 class="name">Make this on your own computer</h3>
+                  <p class="hint"><span id="command-what">You'll get the same PNG from</span> <a href="https://github.com/ErykMajoch/isotrail#installation">the command-line tool</a>.</p>
+                  <fieldset class="shell">
+                    <legend>Your shell</legend>
+                    <label><input type="radio" name="shell" value="sh"> sh, on macOS and Linux</label>
+                    <label><input type="radio" name="shell" value="powershell"> PowerShell, on Windows</label>
+                  </fieldset>
+                  <pre><code id="command"></code></pre>
+                  <p class="actions"><button type="button" id="command-copy">Copy the command</button></p>
+                  <p class="hint" id="command-files"></p>
+                  <p class="hint" id="command-note" hidden>Windows PowerShell 5.1 would mangle part of this line, so use the config file below or PowerShell 7.</p>
+                </div>
+                <div class="way command">
+                  <h3 class="name">Save as a config file</h3>
+                  <p>Save your settings as a config file in the same folder and run:</p>
+                  <pre><code id="command-config"></code></pre>
+                  <p class="actions">
+                    <button type="button" id="config-save">Save as config</button>
+                    <button type="button" id="config-copy">Copy the command</button>
+                  </p>
+                </div>
+                <p class="problem" id="command-problem" role="alert" hidden></p>
+              </div>
+            </details>
+          )}
         </section>
       ))}
       <div class="strip cut">
@@ -192,8 +206,9 @@ import '../styles/site.css';
     </section>
   </div>
 </main>
-<footer>
-  <p><span id="cache">Downloads from the data services are saved in your browser, so the same hike builds again without downloading anything.</span> <button type="button" class="link" id="clear">Clear them</button></p>
+<footer class="cut">
+  <p><span id="cache">Downloads from the data services are saved in your browser, so the same hike builds again without downloading anything.</span> <button type="button" id="clear">Clear them</button></p>
+  <p>Your GPX file never leaves this page. To build the diorama, the page asks three services about the area around your route and the days you walked it. Terrain Tiles on AWS gives the heights, OpenStreetMap the map and Open-Meteo the weather.</p>
 </footer>
 <script>
   import '../scripts/theme.js';
