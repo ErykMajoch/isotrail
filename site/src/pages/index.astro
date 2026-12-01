@@ -37,11 +37,11 @@ import '../styles/site.css';
     <section class="start" id="start" aria-label="Choose a hike">
       <p class="kept cut" id="kept" hidden><span id="kept-text"></span> <button type="button" id="kept-reset">Reset them</button></p>
       <label class="drop cut" id="drop">
-        <input type="file" id="file" accept=".gpx,application/gpx+xml">
+        <input type="file" id="file" accept=".gpx,application/gpx+xml" aria-labelledby="drop-title drop-choose" aria-describedby="drop-note">
         <Icon name="upload" size="large" />
-        <span class="drop-title pixel">Drop a GPX file here</span>
-        <span class="drop-choose cut">Or pick one</span>
-        <span class="drop-note">Your file stays in your browser. The terrain, map and weather services only see the area around your route and the days you walked it.</span>
+        <span class="drop-title pixel" id="drop-title">Drop a GPX file here</span>
+        <span class="drop-choose cut" id="drop-choose">Or pick one</span>
+        <span class="drop-note" id="drop-note">Your file stays in your browser. The terrain, map and weather services only see the area around your route and the days you walked it.</span>
       </label>
       <div class="samples cut">
         <h2 class="pixel" id="samples-title">Or try a sample walk</h2>
@@ -50,7 +50,7 @@ import '../styles/site.css';
             <li>
               <button type="button" class="sample" data-sample={sample.slug} data-name={sample.name}>
                 <Icon name="chevron-right" />
-                <span class="sample-name">{sample.name}</span>
+                <span class="sample-name">{sample.name}</span><span class="visually-hidden">, </span>
                 <span class="sample-where">{sample.where} · {sample.distance}</span>
               </button>
             </li>
@@ -92,7 +92,7 @@ import '../styles/site.css';
             <p><button type="button" id="cancel" disabled>Cancel</button></p>
           </section>
 
-          <div class="card error" id="error" role="alert" hidden>
+          <div class="card error" id="error" hidden>
             <p class="error-lead"><Icon name="triangle-alert" /><span class="pixel" id="error-lead"></span></p>
             <p class="error-text" id="error-text"></p>
             <p class="actions">
@@ -125,7 +125,7 @@ import '../styles/site.css';
         </div>
         <div class="gif-confirm" id="gif-confirm" role="alert" hidden>
           <p id="gif-size-text"></p>
-          <p class="hint">A shorter clip, fewer frames a second or a GIF scale of 1 will make it smaller.</p>
+          <p class="hint">A shorter length, fewer frames a second or a GIF pixel size of 1 will make it smaller.</p>
           <p class="actions">
             <button type="button" id="gif-anyway">Make it anyway</button>
             <button type="button" id="gif-stop">Cancel</button>
@@ -153,12 +153,12 @@ import '../styles/site.css';
         <section class="panel cut" role="tabpanel" id={`panel-${tab.id}`} data-tab={tab.id} aria-labelledby={`tab-${tab.id}`} hidden={at !== 0}>
           <div class="everyday" data-tier="everyday" data-tab={tab.id}></div>
           <details class="more" data-more={tab.id}>
-            <summary><Icon name="chevron-right" />More options <span class="count"></span></summary>
+            <summary><Icon name="chevron-right" />More options<span class="visually-hidden">, </span> <span class="count"></span></summary>
             <div class="inside" data-tier="more" data-tab={tab.id}></div>
           </details>
           {at === TABS.length - 1 && (
             <details class="more ways" id="command-set" data-more="ways">
-              <summary><Icon name="chevron-right" />Other ways to save <span class="count"></span></summary>
+              <summary><Icon name="chevron-right" />Other ways to save<span class="visually-hidden">, </span> <span class="count"></span></summary>
               <div class="inside">
                 <p class="way" id="way-scene"><a id="download">Download the scene file</a> <span class="hint">It draws this hike again, here or in the command-line tool, with nothing to download.</span></p>
                 <p class="way" id="way-gpx" hidden><a id="gpx">Download the sample's GPX file</a> <span class="hint">The walk itself, to build it again with your own settings.</span></p>

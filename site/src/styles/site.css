@@ -216,7 +216,8 @@ button:active {
   transform: translateY(2px);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   cursor: default;
   opacity: 0.5;
   transform: none;
@@ -932,6 +933,12 @@ isotrail-hike {
 
 .tab[aria-selected='true'] svg.icon {
   color: var(--accent);
+}
+
+/* An edge in the accent colour marks the chosen tab, as its fill is close
+   to the other tabs' */
+.tab[aria-selected='true']::before {
+  box-shadow: inset 0 4px 0 var(--accent);
 }
 
 .tab:active {
@@ -1784,6 +1791,34 @@ body:has(.workspace.shown) {
   }
 }
 
+/* A short and narrow screen, as a window zoomed to 400% is: nothing sticks,
+   and the save bar sits under the diorama, so the controls keep the screen. A
+   phone with large text is taller than this in rem, and keeps both */
+@media (max-height: 22rem) and (max-width: 39.99rem) {
+  .workspace.shown .view {
+    position: static;
+  }
+
+  .workspace.shown .frame {
+    width: min(100%, calc(70svh * var(--shape, 16 / 9)));
+    width: round(down, min(100%, calc(70svh * var(--shape, 16 / 9))), 1px);
+  }
+
+  .workspace.shown .save {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 0.75rem;
+  }
+
+  .workspace.shown .save::before {
+    clip-path: var(--corner, var(--cut-big));
+    box-shadow: inset 0 2px 0 var(--top, var(--lit)), inset 0 -2px 0 var(--bottom, var(--shade));
+  }
+}
+
 @media (max-width: 40rem) {
   body {
     padding: 0 0.75rem 2rem;
@@ -1950,8 +1985,34 @@ body:has(.workspace.shown) {
     appearance: auto;
   }
 
+  /* The track's fill and edge are a gradient and a shadow, which forced
+     colours take away */
+  .track input[type='range']::-webkit-slider-runnable-track {
+    border: 1px solid CanvasText;
+  }
+
+  .track input[type='range']::-moz-range-track {
+    border: 1px solid CanvasText;
+  }
+
+  /* The logo keeps its own colours, as a picture does */
+  svg.icon.logo {
+    forced-color-adjust: none;
+  }
+
   svg.icon {
     forced-color-adjust: auto;
+  }
+
+  /* The diorama's own buttons mark their focus with a shadow, which forced
+     colours take away */
+  isotrail-hike::part(play):focus-visible,
+  isotrail-hike::part(zoom-out):focus-visible,
+  isotrail-hike::part(zoom-in):focus-visible,
+  isotrail-hike::part(reset):focus-visible,
+  isotrail-hike::part(scrubber):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 
