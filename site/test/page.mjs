@@ -169,6 +169,10 @@ await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
 });
 await emulate();
 
+// The theme of the page's first frame, once that frame is drawn. A loaded
+// browser can hold the frame back past the page's load
+const firstFrame = async () => ((await cdp.waitFor('!!window.__firstFrame')) ? cdp.evaluate('window.__firstFrame') : null);
+
 // The page, fresh, with every build pointed at the local services. Settings
 // kept from an earlier visit are cleared unless `keep` is set
 async function open(options = OPTIONS, { keep = false } = {}) {
@@ -1471,7 +1475,7 @@ try {
   await cdp.evaluate('window.__controls.reset()');
   check('theme: reset leaves it', (await theme()).stored === 'dark');
   await open(OPTIONS, { keep: true });
-  const darkFirst = await cdp.evaluate('window.__firstFrame');
+  const darkFirst = await firstFrame();
   check('theme: a kept theme shows from the first frame', darkFirst?.theme === 'dark' && darkFirst.background === DARK, JSON.stringify(darkFirst));
   await cdp.evaluate("document.getElementById('theme').click()");
   const followed = await theme();
@@ -1479,7 +1483,7 @@ try {
   await colourScheme('dark');
   await cdp.evaluate("localStorage.setItem('isotrail.theme', 'light')");
   await open(OPTIONS, { keep: true });
-  const lightFirst = await cdp.evaluate('window.__firstFrame');
+  const lightFirst = await firstFrame();
   check('theme: a kept light theme beats a dark system from the first frame', lightFirst?.theme === 'light' && lightFirst.background === LIGHT,
     JSON.stringify(lightFirst));
   await reducedMotion(false);
