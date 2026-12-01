@@ -313,7 +313,6 @@ button[aria-expanded='true'] {
 
 .start,
 .stage,
-.after,
 .controls {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -735,10 +734,14 @@ isotrail-hike {
   font-size: 0.875rem;
 }
 
-/* Under the diorama */
-.after {
+/* Under the diorama: the tip and the scene's notes */
+.about {
   display: grid;
-  gap: 0.75rem;
+  gap: 0.5rem;
+}
+
+.about .note {
+  margin: 0;
 }
 
 .notes {
@@ -746,31 +749,76 @@ isotrail-hike {
   padding-left: 1.25rem;
 }
 
-.files {
+.notes:empty {
+  display: none;
+}
+
+/* The save bar: the format, the button and all that comes with a download */
+.save {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+
+.save > * {
+  margin: 0;
+}
+
+.save .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 1.5rem;
+  gap: 0.5rem 0.75rem;
+}
+
+.save .spacer {
+  flex: 1;
+}
+
+.save .what {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.save:has(#gif-making:not([hidden]), #gif-confirm:not([hidden]), #still-problem:not([hidden])) .what {
+  display: none;
 }
 
 .gif-making {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 1rem;
+  gap: 0.5rem 0.75rem;
 }
 
 .gif-making progress {
-  flex: 1 1 10rem;
-  max-width: 20rem;
+  flex: 1 1 8rem;
+  height: 1rem;
   accent-color: var(--accent);
+}
+
+.gif-making span {
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
 .gif-confirm {
   display: grid;
   gap: 0.5rem;
   padding: 0.75rem;
-  border: 2px solid var(--problem);
+  box-shadow: inset 0 0 0 2px var(--problem);
+}
+
+.gif-confirm p {
+  margin: 0;
+}
+
+.gif-confirm #gif-size-text {
+  font-weight: 600;
+}
+
+.caption {
+  font-size: 0.875rem;
 }
 
 .caption .hint {
@@ -778,20 +826,36 @@ isotrail-hike {
 }
 
 .caption button {
+  min-height: 2rem;
   margin-left: 0.25rem;
+  padding: 0.25rem 0.625rem;
+  font-size: 0.8125rem;
 }
 
-.command summary {
+/* Other ways to save, at the end of the last tab */
+.ways .way {
+  margin: 0;
+}
+
+.ways .way > a {
   font-weight: 600;
-  cursor: pointer;
 }
 
-.command > * + * {
-  margin-top: 0.5rem;
+.ways p.way .hint {
+  display: block;
+}
+
+.ways .command {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.ways .command > * {
+  margin: 0;
 }
 
 .command .shell {
-  margin: 0.5rem 0;
+  margin: 0;
   padding: 0;
   border: 0;
 }
@@ -806,6 +870,7 @@ isotrail-hike {
 }
 
 .command pre {
+  margin: 0;
   padding: 0.5rem 0.75rem;
   background: var(--well);
   box-shadow: inset 0 0 0 2px var(--border);
@@ -1626,15 +1691,23 @@ button[aria-pressed='true'] {
 }
 
 footer {
+  display: grid;
+  gap: 0.75rem;
   margin-top: 2rem;
-  padding-top: 1rem;
-  border-top: 2px solid var(--panel);
+  padding: 1rem;
   color: var(--muted);
   font-size: 0.875rem;
 }
 
+footer p {
+  margin: 0;
+}
+
 footer button {
+  min-height: 2rem;
   margin-left: 0.25rem;
+  padding: 0.25rem 0.625rem;
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
 
@@ -1652,8 +1725,11 @@ footer button {
   background: var(--ground);
 }
 
+/* Whole pixels wide, so the diorama's canvas isn't squeezed and its edge
+   doesn't fall inside a pixel */
 .workspace.shown .frame {
   width: min(100%, calc(40svh * var(--shape, 16 / 9)));
+  width: round(down, min(100%, calc(40svh * var(--shape, 16 / 9))), 1px);
 }
 
 /* A build or an error can make the frame taller than the screen's share */
@@ -1673,6 +1749,32 @@ footer button {
 
 html:has(.workspace.shown) {
   scroll-padding-top: calc(var(--sticky-height, 40svh) + 2rem);
+  scroll-padding-bottom: calc(var(--bar-height, 0px) + 1rem);
+}
+
+/* The save bar stays at the bottom of the screen, with short words, and the
+   page leaves room for it at its end */
+.workspace.shown .save {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 4;
+  max-height: 50svh;
+  overflow-y: auto;
+  padding: 0.5rem 0.75rem;
+}
+
+.workspace.shown .save::before {
+  clip-path: none;
+  box-shadow: inset 0 2px 0 var(--lit);
+}
+
+.workspace.shown .save .long,
+.workspace.shown .save .what {
+  display: none;
+}
+
+body:has(.workspace.shown) {
+  padding-bottom: calc(var(--bar-height, 0px) + 2rem);
 }
 
 /* A short screen, or large text, has no room for both to stick */
@@ -1696,12 +1798,15 @@ html:has(.workspace.shown) {
     gap: 1.5rem;
   }
 
+  /* Above the controls, so a save bar fixed across the bottom of a short
+     screen isn't covered by them */
   .stage,
   .workspace.shown .stage {
     display: grid;
     grid-area: stage;
     position: sticky;
     top: 0;
+    z-index: 3;
     padding-top: 0.5rem;
   }
 
@@ -1727,11 +1832,38 @@ html:has(.workspace.shown) {
   }
 
   .workspace.shown .frame {
-    width: min(100%, calc((100svh - 12rem) * var(--shape, 16 / 9)));
+    width: min(100%, calc(max(10rem, 100svh - var(--stage-rest, 12rem) - var(--bar-height, 0px) - 1rem) * var(--shape, 16 / 9)));
+    width: round(down, min(100%, calc(max(10rem, 100svh - var(--stage-rest, 12rem) - var(--bar-height, 0px) - 1rem) * var(--shape, 16 / 9))), 1px);
   }
 
   html:has(.workspace.shown) {
     scroll-padding-top: auto;
+  }
+}
+
+/* Wide screens tall enough for it: the save bar sits under the diorama. A
+   short screen, or large text, keeps it at the bottom of the screen */
+@media (min-width: 64rem) and (min-height: 36rem), (orientation: landscape) and (min-width: 40rem) and (min-height: 36rem) {
+  .workspace.shown .save {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 0.75rem;
+  }
+
+  .workspace.shown .save::before {
+    clip-path: var(--corner, var(--cut-big));
+    box-shadow: inset 0 2px 0 var(--top, var(--lit)), inset 0 -2px 0 var(--bottom, var(--shade));
+  }
+
+  .workspace.shown .save .long {
+    display: inline;
+  }
+
+  .workspace.shown .save .what {
+    display: block;
   }
 }
 
@@ -1742,7 +1874,8 @@ html:has(.workspace.shown) {
   .card::before,
   .more > summary::before,
   .showing::before,
-  .format::before {
+  .format::before,
+  .workspace.shown .save::before {
     border: 1px solid CanvasText;
     clip-path: none;
   }

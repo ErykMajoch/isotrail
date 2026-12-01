@@ -521,6 +521,8 @@ async function tabWalk(at, { gif = false } = {}) {
       .concat([...document.querySelectorAll('[data-server]')].filter((box) => box.offsetParent).map((box) => 'server ' + box.dataset.server),
         [...document.querySelectorAll('[data-look]')].filter((button) => button.offsetParent).map((button) => 'look ' + button.dataset.look),
         ['tab-${tab}', 'fold ${tab}', 'remember', 'reset-all', 'diorama'])`);
+    wanted.push(gif ? 'download-gif' : 'download-png');
+    if (tab === 'export') wanted.push('fold ways');
     const missed = wanted.filter((name) => !order.includes(name));
     check(`${at}, ${tab} tab: Tab reaches every control`, missed.length === 0, missed.join(', '));
     check(`${at}, ${tab} tab: each one shows its focus on screen`, unseen.length === 0, unseen.join(', '));
@@ -635,10 +637,29 @@ try {
   check('keyboard: arrows turn it', (await hash()) !== before);
   await key(' ', 'Space', 32, ' ');
   check('keyboard: Space plays it', await cdp.waitFor("window.__events.includes('isotrail-play')", 5000));
+  // The main button comes after the diorama and its own buttons. Enter is
+  // only pressed where it was reached, as the diorama's credit holds links
+  await rm(join(downloads, 'walk.png'), { force: true });
+  const onButton = await tabTo("document.activeElement?.id === 'download-png'", 15);
+  check('keyboard: Tab reaches the main button after the diorama', onButton);
+  if (onButton) await key('Enter', 'Enter', 13, '\r');
+  const keyed = onButton ? await downloaded('walk.png') : undefined;
+  check('keyboard: Enter on the main button saves walk.png', keyed?.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
+    keyed ? `${keyed.length} bytes` : 'nothing downloaded');
+  await cdp.evaluate('window.__controls.settled()');
+  // The scene file is in the last tab, under Other ways to save
   await rm(join(downloads, 'walk.itb'), { force: true });
-  check('keyboard: Tab reaches the download', await tabTo("document.activeElement?.id === 'download'"));
-  await key('Enter', 'Enter', 13, '\r');
-  check('keyboard: Enter downloads the scene file', (await downloaded('walk.itb'))?.equals(await scene()));
+  check('keyboard: Tab reaches the tabs', await tabTo("document.activeElement?.getAttribute('role') === 'tab'"));
+  await key('End', 'End', 35);
+  check('keyboard: End chooses the Export tab', await cdp.evaluate("document.activeElement?.id === 'tab-export' && !document.getElementById('panel-export').hidden"));
+  const onWays = await tabTo("document.activeElement?.parentElement?.id === 'command-set'");
+  check('keyboard: Tab reaches Other ways to save', onWays);
+  if (onWays) await key('Enter', 'Enter', 13, '\r');
+  const onScene = onWays && await tabTo("document.activeElement?.id === 'download'", 2);
+  check('keyboard: Enter opens it, and Tab reaches the scene file', onScene);
+  if (onScene) await key('Enter', 'Enter', 13, '\r');
+  check('keyboard: Enter downloads the scene file', onScene && (await downloaded('walk.itb'))?.equals(await scene()));
+  await cdp.evaluate("document.getElementById('command-set').open = false");
   await open();
   check('keyboard: Tab reaches a sample', await tabTo(`document.activeElement?.dataset?.sample === '${samples[1].slug}'`));
   await key('Enter', 'Enter', 13, '\r');
@@ -1385,6 +1406,20 @@ try {
         })()`);
         check(`${at}, ${tab} tab: the diorama stays in view at the last control`, view.scrolled > 0 && view.top >= 0 && view.bottom <= view.height,
           JSON.stringify(view));
+        const bar = await cdp.evaluate(`(() => {
+          const shown = document.getElementById('download-png');
+          const button = shown.getBoundingClientRect();
+          const save = document.getElementById('save').getBoundingClientRect();
+          const last = [...document.querySelectorAll('#panel-${tab} [data-option]')].filter((control) => control.offsetParent).at(-1).getBoundingClientRect();
+          const hit = document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2);
+          return { button: [button.left, button.top, button.right, button.bottom], bar: save.top, last: last.bottom, uncovered: !!hit && shown.contains(hit),
+            fixed: getComputedStyle(document.getElementById('save')).position === 'fixed', width: document.documentElement.clientWidth, height: innerHeight };
+        })()`);
+        check(`${at}, ${tab} tab: the download stays in view at the last control`, bar.uncovered && bar.button[0] >= 0 && bar.button[1] >= 0 &&
+          bar.button[2] <= bar.width && bar.button[3] <= bar.height, JSON.stringify(bar));
+        if (screen === PHONE) {
+          check(`${at}, ${tab} tab: the save bar is fixed and covers no part of the last control`, bar.fixed && bar.last <= bar.bar + 0.5, JSON.stringify(bar));
+        }
       }
       // The GIF's own controls too, in the Export tab
       await chooseFormat('gif');

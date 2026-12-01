@@ -16,6 +16,7 @@ import {
   ADJUST, CAMERA, Control, GIF_ONLY, LEFT_OUT, OPTIONS, PIXELS, REBUILD, SHAPES, TABS, label, place, plainMessage, route,
   scalesFor, serverBoxes, typed,
 } from './controls.js';
+import { TEXT_OF } from './layout.js';
 import { routeLength } from './length.js';
 import { LOOKS, LOOK_OPTIONS, matches } from './looks.js';
 import { Settings } from './settings.js';
@@ -155,7 +156,8 @@ function choosing(on) {
   const inside = $('start').contains(document.activeElement);
   $('start').hidden = !open;
   $('controls').hidden = open;
-  $('after').hidden = open;
+  $('about').hidden = open;
+  $('save').hidden = open;
   $('another').setAttribute('aria-expanded', String(open && shown));
   if (open && shown) {
     $('file').focus();
@@ -283,7 +285,7 @@ function note(id, text, buttonId, words, onPress) {
 
 // "N more" on a fold, counting what shows in it
 function count(details) {
-  const shown = [...details.querySelectorAll('.inside > .control, .inside > .servers, .inside > .gif-only:not([hidden]) > .control')];
+  const shown = [...details.querySelectorAll('.inside > .control, .inside > .servers, .inside > .gif-only:not([hidden]) > .control, .inside > .way:not([hidden])')];
   details.querySelector('.count').textContent = `${shown.length} more`;
 }
 
@@ -344,13 +346,23 @@ function measureSticky() {
   const stuck = (shown) => getComputedStyle(shown).position === 'sticky';
   const viewHeight = stuck(view) ? view.offsetHeight : 0;
   const tabsHeight = stuck($('tabs')) ? $('tabs').offsetHeight : 0;
-  document.documentElement.style.setProperty('--view-height', `${viewHeight}px`);
-  document.documentElement.style.setProperty('--sticky-height', `${viewHeight + tabsHeight}px`);
+  const root = document.documentElement.style;
+  root.setProperty('--view-height', `${viewHeight}px`);
+  root.setProperty('--sticky-height', `${viewHeight + tabsHeight}px`);
+  // The save bar is fixed at the bottom of a phone's screen, and controls
+  // scroll clear of it. Beside the controls, the frame leaves room for it
+  const bar = $('save');
+  const fixed = !bar.hidden && getComputedStyle(bar).position === 'fixed';
+  root.setProperty('--bar-height', `${fixed ? bar.offsetHeight : 0}px`);
+  const stage = document.querySelector('.stage');
+  if (stuck(stage)) root.setProperty('--stage-rest', `${Math.ceil(stage.offsetHeight - $('frame').offsetHeight)}px`);
 }
 
 const sticky = new ResizeObserver(measureSticky);
 sticky.observe(document.querySelector('.view'));
 sticky.observe($('tabs'));
+sticky.observe($('save'));
+sticky.observe(document.querySelector('.stage'));
 addEventListener('resize', measureSticky);
 
 // A tab shown: Route's fold may need the route's length
@@ -441,7 +453,7 @@ async function apply(name) {
     default:
       setLive(name);
   }
-  if (['aspect', 'size'].includes(name)) nameDownload();
+  if (['aspect', 'size', 'scale', 'gif-scale', 'duration', 'fps'].includes(name)) nameDownload();
   if (['aspect', 'duration', 'fps'].includes(name)) bounds();
   await showChanges();
 }
@@ -649,10 +661,35 @@ for (const input of document.querySelectorAll('input[name="showing"]')) {
   });
 }
 
+// The button's words, and a line on what it saves. A phone's short words
+// leave out "the"
 function nameDownload() {
   const count = sizes().length || shapes().length;
-  $('download-png').textContent = count > 1 ? `Download the ${count} PNGs` : 'Download the PNG';
-  $('download-gif').textContent = count > 1 ? `Download the ${count} GIFs` : 'Download the GIF';
+  for (const [id, kind] of [['download-png', 'PNG'], ['download-gif', 'GIF']]) {
+    const what = count > 1 ? `${count} ${kind}s` : kind;
+    $(id).querySelector('.words').replaceChildren('Download', element('span', { className: 'long', textContent: ' the' }), ` ${what}`);
+  }
+  $('save-what').textContent = saveWhat();
+}
+
+// `Wide 1920 x 1080`, or `Story 1080 x 1920 and Wide 1920 x 1080`, with a
+// GIF's length and frames a second
+function saveWhat() {
+  const scale = valueOf('scale') ?? controls.get('scale').default;
+  const gifScale = format === 'gif' ? valueOf('gif-scale') : undefined;
+  const pixels = ([width, height]) => {
+    const shrink = gifScale ? gifScale / scale : 1;
+    return `${Math.round(width * shrink)} x ${Math.round(height * shrink)}`;
+  };
+  const typed = sizes();
+  const each = typed.length
+    ? typed.map(pixels)
+    : shapes().filter((shape) => PIXELS[shape]).map((shape) => `${TEXT_OF.aspect.words[shape]} ${pixels(PIXELS[shape])}`);
+  const files = list(each);
+  if (format !== 'gif') return files;
+  const seconds = valueOf('duration') ?? controls.get('duration').default;
+  const fps = valueOf('fps') ?? controls.get('fps').default;
+  return `${files}, ${seconds}s at ${fps} frames a second`;
 }
 
 // Each still saved as a file, named as the tool names them
@@ -713,6 +750,7 @@ function showFormat(chosen) {
   for (const section of document.querySelectorAll('[data-gif-only]')) section.hidden = chosen !== 'gif';
   $('gif-note').hidden = chosen === 'gif';
   for (const details of document.querySelectorAll('details.more')) count(details);
+  nameDownload();
   $('download-png').hidden = chosen === 'gif';
   $('download-gif').hidden = chosen !== 'gif' || Boolean(making);
   const word = chosen === 'gif' ? 'GIF' : 'PNG';
@@ -1054,6 +1092,8 @@ function show({ name, download, gpx, notes = [] }) {
   list.hidden = notes.length === 0;
   $('download').download = download;
   $('gpx').hidden = !gpx;
+  $('way-gpx').hidden = !gpx;
+  count($('command-set'));
   if (gpx) {
     $('gpx').href = gpx;
     $('gpx').download = gpx.split('/').pop();
