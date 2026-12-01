@@ -2,7 +2,9 @@
 // sample walks, the keyboard, reduced motion, every failure the page can
 // show, the scene file it hands back, the tabs, the looks and the controls,
 // PNG and GIF downloads, the settings it keeps, phone and desktop sizes with
-// an accessibility scan of each tab, touch, and memory
+// an accessibility scan of each tab, a window zoomed to 400%, forced colours,
+// touch, and memory. The first view must fetch only what the weight limit
+// counts (scripts/size.mjs)
 //
 //   node site/test/page.mjs [chrome|edge] [--webgl] [--site DIR] [--shots DIR]
 //
@@ -22,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { connect, launch, nativeDrawing, quit, sleepFor } from '../../web/test/browser.mjs';
 import { decodePng } from '../../web/test/png.mjs';
 import { SERVICE, closedPort, serve } from '../../web/test/services.mjs';
+import { firstView } from '../scripts/size.mjs';
 import { placed as layoutPlaced, plain, unplaced } from '../src/scripts/layout.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -39,6 +42,8 @@ const TIMEOUT_MS = 60000;
 const VIEWPORT = { width: 1100, height: 1200, deviceScaleFactor: 1, mobile: false };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 1, mobile: true };
 const DESKTOP = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
+// A 1280 by 1024 window zoomed to 400%
+const ZOOMED = { width: 320, height: 256, deviceScaleFactor: 1, mobile: false };
 const AXE = await readFile(join(ROOT, 'site', 'node_modules', 'axe-core', 'axe.min.js'), 'utf8');
 
 if (!existsSync(join(SITE, 'index.html'))) {
@@ -124,11 +129,12 @@ async function setOffline(value) {
 
 // The system's settings the page sees. Each call names every feature, as
 // the browser forgets those left out. The check runs in the dark theme
-const media = { motion: 'no-preference', scheme: 'dark' };
+const media = { motion: 'no-preference', scheme: 'dark', forced: 'none' };
 async function emulate() {
   await cdp.send('Emulation.setEmulatedMedia', { features: [
     { name: 'prefers-reduced-motion', value: media.motion },
     { name: 'prefers-color-scheme', value: media.scheme },
+    { name: 'forced-colors', value: media.forced },
   ] });
 }
 
@@ -139,6 +145,13 @@ async function reducedMotion(on) {
 
 async function colourScheme(scheme) {
   media.scheme = scheme;
+  await emulate();
+}
+
+// The page's rules for forced colours. The browser's own forcing of colours
+// isn't part of this
+async function forcedColours(on) {
+  media.forced = on ? 'active' : 'none';
   await emulate();
 }
 
@@ -382,6 +395,14 @@ async function key(key, code = key, keyCode = 0, text) {
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
 }
 
+// What a screen reader is told about an element: its name and description
+async function spoken(selector) {
+  const { root } = await cdp.send('DOM.getDocument');
+  const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+  const { nodes } = await cdp.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
+  return { name: nodes[0]?.name?.value ?? '', description: nodes[0]?.description?.value ?? '' };
+}
+
 // Presses Tab until `focused` holds
 async function tabTo(focused, presses = 40) {
   for (let i = 0; i < presses; i++) {
@@ -564,6 +585,24 @@ try {
   check('first view: nothing is fetched but the page', state.seen.every(({ url }) => !SERVICE.test(new URL(url, ORIGIN).pathname) &&
     !url.includes('/samples/') && !url.includes('/looks/')));
   check('first view: no flag names in its words', ...(await flagless()));
+  // The weight limit counts the files the page names. The browser must fetch
+  // those and nothing else, so the scene worker starts with the first hike
+  const weighed = (await firstView(SITE)).toSorted();
+  const fetched = (seen) => [...new Set(seen.map(({ url }) => new URL(url, ORIGIN).pathname).map((path) => (path === '/' ? '/index.html' : path)))]
+    .filter((path) => path !== '/favicon.ico').toSorted();
+  check('first view: it fetches the files the weight limit counts, and no others', JSON.stringify(fetched(state.seen)) === JSON.stringify(weighed),
+    `fetched ${fetched(state.seen).join(' ')}; counted ${weighed.join(' ')}`);
+  const visits = state.seen.length;
+  await open();
+  const again = fetched(state.seen.slice(visits));
+  check('first view: a second visit fetches no other file', again.every((path) => weighed.includes(path)), again.join(' '));
+  await cdp.send('Accessibility.enable');
+  const fileField = await spoken('#file');
+  check('first view: the file field is named by its two lines, with the privacy note as its description',
+    fileField.name === 'Drop a GPX file here Or pick one' && fileField.description.startsWith('Your file stays in your browser.'), JSON.stringify(fileField));
+  // A browser may put a space before the comma, which is read the same
+  const sampleName = (await spoken('[data-sample]')).name;
+  check('first view: a sample\'s name and place are read apart', sampleName.replace(' ,', ',') === `${samples[0].name}, ${samples[0].where} · ${samples[0].distance}`, sampleName);
   await shot('1-empty');
 
   // A dropped GPX file
@@ -607,7 +646,18 @@ try {
     check(`sample ${sample.slug}: its scene file comes from the site`, state.seen.some(({ url }) => url === `/samples/${sample.slug}.itb`));
     const links = await cdp.evaluate("[document.getElementById('download').getAttribute('href'), document.getElementById('gpx').hidden ? null : document.getElementById('gpx').getAttribute('href')]");
     check(`sample ${sample.slug}: its scene and GPX files can be downloaded`, links[0] === `/samples/${sample.slug}.itb` && links[1] === `/samples/${sample.slug}.gpx`, JSON.stringify(links));
-    if (sample === samples[0]) await shot('4-sample');
+    if (sample === samples[0]) {
+      await shot('4-sample');
+      const worker = () => cdp.evaluate('window.__scenes.started');
+      check('sample: the scene worker has not started with the diorama up', !(await worker()));
+      const at = await cdp.evaluate(`(() => {
+        const { x, y, width, height } = document.getElementById('tab-scene').getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      })()`);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      check('sample: a press on the controls starts it', await worker());
+    }
   }
 
   // The keyboard alone, under reduced motion
@@ -647,6 +697,8 @@ try {
   check('keyboard: Enter on the main button saves walk.png', keyed?.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')),
     keyed ? `${keyed.length} bytes` : 'nothing downloaded');
   await cdp.evaluate('window.__controls.settled()');
+  check('keyboard: the main button keeps the focus once the file is saved', (await cdp.evaluate('document.activeElement?.id')) === 'download-png',
+    await cdp.evaluate('document.activeElement?.id || document.activeElement?.tagName'));
   // The scene file is in the last tab, under Other ways to save
   await rm(join(downloads, 'walk.itb'), { force: true });
   check('keyboard: Tab reaches the tabs', await tabTo("document.activeElement?.getAttribute('role') === 'tab'"));
@@ -713,6 +765,26 @@ try {
   }
   check('tabs: arrows, Home and End choose and show each tab', JSON.stringify(moves) === JSON.stringify(['land', 'route', 'export', 'scene', 'export', 'scene']),
     moves.join(', '));
+  const edges = await cdp.evaluate(`(() => {
+    const edge = (id) => getComputedStyle(document.getElementById(id), '::before').boxShadow;
+    const probe = document.createElement('i');
+    probe.style.color = 'var(--accent)';
+    document.body.append(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    return { chosen: edge('tab-scene'), other: edge('tab-land'), accent };
+  })()`);
+  check('tabs: the chosen tab has an edge in the accent colour, the others none', edges.chosen.includes(edges.accent) && !edges.other.includes(edges.accent),
+    JSON.stringify(edges));
+  const foldName = (await spoken('#panel-scene details.more > summary')).name;
+  check('tabs: a fold\'s name reads its count apart from its words', /^More options ?, \d+ more$/.test(foldName), foldName);
+  await cdp.evaluate("window.__controls.tab('export'); document.querySelector('[data-option=\"pitch\"] input[type=\"range\"]').focus()");
+  await key('ArrowRight', 'ArrowRight', 39);
+  await cdp.evaluate('window.__controls.settled()');
+  check('tabs: an arrow key moves the tilt by a whole degree', (await cdp.evaluate("window.__controls.value('pitch')")) === 31,
+    String(await cdp.evaluate("window.__controls.value('pitch')")));
+  await set('pitch', undefined);
+  await cdp.evaluate("window.__controls.tab('scene')");
 
   // The looks: each sets the season, the weather, the time and the sun, as
   // a hand change would, and As walked gives the first picture back
@@ -941,6 +1013,15 @@ try {
   await cdp.evaluate("document.getElementById('make-gif').click()");
   check('gif: "Make a GIF instead" chooses GIF', await cdp.evaluate(`window.__controls.settled().then(() =>
     document.querySelector('input[name="format"][value="gif"]').checked && !document.getElementById('download-gif').hidden)`));
+  check('gif: its button hides, and focus goes on to the length', (await cdp.evaluate("document.activeElement?.closest('[data-option]')?.dataset.option")) === 'duration',
+    await cdp.evaluate('document.activeElement?.outerHTML.slice(0, 80)'));
+  await cdp.evaluate("window.__controls.tab('text'); document.getElementById('show-still').click()");
+  await cdp.evaluate('window.__controls.settled()');
+  check('still: "Show the still" hides with its note, and focus goes on to the text\'s controls',
+    (await cdp.evaluate("document.getElementById('still-note').hidden && document.activeElement?.closest('[data-option]')?.dataset.option")) === 'overlay',
+    await cdp.evaluate('document.activeElement?.outerHTML.slice(0, 80)'));
+  await showing('live');
+  await cdp.evaluate("window.__controls.tab('export')");
   const pauses = () => cdp.evaluate(`['intro', 'hold'].map((name) => {
     const control = document.querySelector('[data-option="' + name + '"]');
     const auto = control.querySelector('button.auto');
@@ -991,6 +1072,8 @@ try {
   await sleepFor(500);
   check('gif: cancel stops it and saves nothing', (await cdp.evaluate('window.__gifs.state')) === 'cancelled' &&
     !(await readdir(downloads)).includes('walk.gif') && (await cdp.evaluate("!document.getElementById('download-gif').hidden")));
+  check('gif: focus goes from the Cancel button back to the download button', (await cdp.evaluate('document.activeElement?.id')) === 'download-gif',
+    await cdp.evaluate('document.activeElement?.id'));
   await set('duration', 2);
   await cdp.evaluate('window.__gifWarnBytes = 1000');
   await downloadGifs("window.__gifs.state === 'asking'");
@@ -1001,8 +1084,12 @@ try {
   await cdp.evaluate("document.getElementById('gif-stop').click()");
   await cdp.waitFor("window.__gifs.state === 'cancelled'", TIMEOUT_MS);
   check('gif: cancel at the question saves nothing', !(await readdir(downloads)).includes('walk.gif'));
+  check('gif: focus goes from the question back to the download button', (await cdp.evaluate('document.activeElement?.id')) === 'download-gif',
+    await cdp.evaluate('document.activeElement?.id'));
   await downloadGifs("window.__gifs.state === 'asking'");
   await cdp.evaluate("document.getElementById('gif-anyway').click()");
+  check('gif: after "Make it anyway", focus is on the Cancel button', (await cdp.evaluate('document.activeElement?.id')) === 'gif-cancel',
+    await cdp.evaluate('document.activeElement?.id'));
   await cdp.waitFor("['saved', 'failed'].includes(window.__gifs.state)", 5 * TIMEOUT_MS);
   check('gif: made anyway when asked', (await cdp.evaluate('window.__gifs.state')) === 'saved' && Boolean(await downloaded('walk.gif')));
   await cdp.evaluate('delete window.__gifWarnBytes; window.__gifMaxBytes = 1000');
@@ -1278,6 +1365,13 @@ try {
     back.shape === '1 / 1' && back.attribute === 'square' && back.box === false, JSON.stringify(back));
   check('kept: the first screen names them',
     back.notice === 'Your settings from last time are back: Season, Paths, Map data servers, Trim the start, Your own credit line and Shape.', back.notice);
+  await cdp.evaluate("document.getElementById('kept-reset').focus(); document.getElementById('kept-reset').click()");
+  await cdp.evaluate('window.__controls.settled()');
+  check('kept: "Reset them" hides the notice, and focus goes on to the file field',
+    await cdp.evaluate("document.getElementById('kept').hidden && document.activeElement?.id === 'file' && window.__controls.kept() === null"),
+    await cdp.evaluate('document.activeElement?.id || document.activeElement?.tagName'));
+  for (const [name, value] of setting) await set(name, value);
+  await untick('vk-maps');
   await cdp.evaluate("document.getElementById('remember').click()");
   const off = JSON.stringify({ version: 1, remember: false });
   check('kept: turning remembering off keeps only that', JSON.stringify(await cdp.evaluate('window.__controls.kept()')) === off,
@@ -1334,6 +1428,22 @@ try {
     check(`kept: ${what} is dropped without an error`,
       fresh.aspect === null && fresh.height === null && !fresh.notice && fresh.kept === null && cdp.exceptions.length === errors, JSON.stringify(fresh));
   }
+  // The tool checks kept values with the first hike, as its checks need the
+  // scene worker, which a page with no hike hasn't started
+  await cdp.evaluate(`localStorage.setItem('isotrail.settings', ${JSON.stringify(JSON.stringify({
+    version: 1, remember: true, options: { season: 'winter', 'credit-extra': 'example.com' }, skip: [],
+  }))})`);
+  await open(OPTIONS, { keep: true });
+  const started = () => cdp.evaluate('window.__scenes.started');
+  const waiting = await cdp.evaluate("({ credit: window.__controls.value('credit-extra'), notice: document.getElementById('kept-text').textContent })");
+  check('kept: a visit with kept settings starts no scene worker before a hike', !(await started()) && waiting.credit === 'example.com' &&
+    waiting.notice === 'Your settings from last time are back: Season and Your own credit line.', JSON.stringify(waiting));
+  await cdp.evaluate(`document.querySelector('[data-sample="${samples[0].slug}"]').click()`);
+  const withKept = await ready();
+  const checked = await cdp.evaluate("({ credit: window.__controls.value('credit-extra'), season: window.__controls.value('season'), attribute: document.getElementById('hike').getAttribute('credit-extra') })");
+  check('kept: the first hike starts it, and shows with the kept settings', withKept && (await started()) &&
+    JSON.stringify(checked) === JSON.stringify({ credit: 'example.com', season: 'winter', attribute: 'example.com' }), JSON.stringify(checked));
+  await cdp.evaluate('window.__controls.reset()');
   await reducedMotion(false);
 
   // The theme: the system's until the button picks one, which is kept apart
@@ -1446,6 +1556,48 @@ try {
     }
   }
   if (SHOTS) for (const [width, orders] of Object.entries(walks)) await writeFile(join(SHOTS, `walk-${width}.json`), `${JSON.stringify(orders, null, 1)}\n`);
+
+  // A window zoomed to 400% is 320 by 256: nothing sticks there, so the
+  // controls keep the screen and no focused control is covered
+  await size(ZOOMED, 16);
+  await tabWalk('zoomed to 400%');
+  for (const tab of TAB_IDS) {
+    await showTab(tab);
+    await cdp.evaluate(`[...document.querySelectorAll('#panel-${tab} [data-option]')].filter((control) => control.offsetParent).at(-1)
+      .scrollIntoView({ block: 'end' })`);
+    await sleepFor(300);
+    const zoomed = await cdp.evaluate(`(() => {
+      const stuck = ['.view', '#tabs', '#save'].map((selector) => document.querySelector(selector))
+        .filter((part) => ['sticky', 'fixed'].includes(getComputedStyle(part).position)).map((part) => part.id || part.className);
+      return { stuck, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    })()`);
+    check(`zoomed to 400%, ${tab} tab: nothing sticks, and no sideways scroll`, zoomed.stuck.length === 0 && zoomed.sideways === 0, JSON.stringify(zoomed));
+  }
+  await showTab('scene', false);
+
+  // Forced colours take away the shadow that marks the focus of the
+  // diorama's own buttons, so the page gives each an outline
+  await size(DESKTOP, 16);
+  await forcedColours(true);
+  // Scrolled far off the screen, the diorama let its renderer go: it draws
+  // again before its buttons take focus
+  await cdp.evaluate('document.activeElement?.blur(); window.scrollTo(0, 0)');
+  await ready();
+  const outlined = [];
+  for (let i = 0; i < 40 && outlined.length < 5; i++) {
+    await key('Tab', 'Tab', 9);
+    const focused = await cdp.evaluate(`(() => {
+      const inner = document.getElementById('hike').shadowRoot.activeElement;
+      const part = inner?.getAttribute('part');
+      if (!part || document.activeElement.id !== 'hike') return null;
+      const style = getComputedStyle(inner);
+      return { part, outline: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 };
+    })()`);
+    if (focused && !['canvas', 'credit'].includes(focused.part)) outlined.push(focused);
+  }
+  check('forced colours: each of the diorama\'s buttons and its scrubber shows an outline with focus',
+    outlined.length === 5 && outlined.every(({ outline }) => outline), JSON.stringify(outlined));
+  await forcedColours(false);
   await size(VIEWPORT, 16);
 
   // Touch on a phone: a swipe up the diorama scrolls the page, a swipe across
@@ -1515,6 +1667,9 @@ try {
     await settled();
     const seen = await shown();
     check(`${name}: says what happened`, seen.error?.lead === expect.lead && expect.text(seen.error?.text ?? ''), JSON.stringify(seen.error));
+    // A screen reader hears it once, from the page's status, so the card is no alert of its own
+    const said = await cdp.evaluate("({ status: document.getElementById('status').textContent, role: document.getElementById('error').getAttribute('role') })");
+    check(`${name}: is announced once`, said.role === null && said.status === `${seen.error?.lead} ${seen.error?.text}`, JSON.stringify(said));
     return seen;
   };
 

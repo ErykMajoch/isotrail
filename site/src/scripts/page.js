@@ -19,15 +19,14 @@ import {
 import { TEXT_OF } from './layout.js';
 import { routeLength } from './length.js';
 import { LOOKS, LOOK_OPTIONS, matches } from './looks.js';
+import { Scenes } from './scenes.js';
 import { Settings } from './settings.js';
 import { Tabs } from './tabs.js';
 import { element } from './widgets/dom.js';
 import { PALETTE_FILE } from './widgets/swatches.js';
 
-const runtime = document.body.dataset.runtime;
-const { SceneWorker } = await import(/* @vite-ignore */ `${runtime}scene/scene.js`);
-
-let scenes = new SceneWorker();
+// The scene worker starts with the first hike, never before
+let scenes = new Scenes(document.body.dataset.runtime);
 const $ = (id) => document.getElementById(id);
 // A reload starts with no hike, so the place it was scrolled to means nothing
 history.scrollRestoration = 'manual';
@@ -264,12 +263,17 @@ function part(entry, tier) {
         const input = document.querySelector('input[name="showing"][value="still"]');
         input.checked = true;
         input.dispatchEvent(new Event('change', { bubbles: true }));
+        // The note hides with its button, so focus goes on to the text's controls
+        controls.get('overlay').element.querySelector('input').focus();
       });
     case 'gif-note':
       return note('gif-note', 'An animation draws the route while the camera turns.', 'make-gif', 'Make a GIF instead', () => {
         const input = document.querySelector('input[name="format"][value="gif"]');
         input.checked = true;
         input.dispatchEvent(new Event('change', { bubbles: true }));
+        // The note hides with its button, so focus goes on to the GIF's settings
+        controls.get('duration').element.querySelector('input').focus();
+        announce("The GIF's own settings are below.");
       });
     default:
       return add(OPTIONS.get(entry));
@@ -695,7 +699,8 @@ function saveWhat() {
 // Each still saved as a file, named as the tool names them
 async function downloadStills() {
   const button = $('download-png');
-  button.disabled = true;
+  // Not `disabled`, which would take the focus off the button
+  button.setAttribute('aria-disabled', 'true');
   stillProblem();
   announce('Drawing the PNG…');
   const stem = current.meta.download.replace(/\.itb$/, '');
@@ -721,7 +726,7 @@ async function downloadStills() {
     announce(sentence(error.message));
   } finally {
     window.__stills.saved = saved;
-    button.disabled = false;
+    button.removeAttribute('aria-disabled');
   }
 }
 
@@ -738,7 +743,9 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-$('download-png').addEventListener('click', () => queue(downloadStills));
+$('download-png').addEventListener('click', () => {
+  if ($('download-png').getAttribute('aria-disabled') !== 'true') queue(downloadStills);
+});
 $('caption-copy').addEventListener('click', () => copy($('caption-text'), 'The credit'));
 
 // --- GIFs
@@ -818,11 +825,15 @@ function confirmSize(bytes, count) {
   $('gif-anyway').focus();
   return new Promise((resolve) => {
     const answer = (yes) => {
+      // Focus on a button of the question goes to what takes its place
+      const inside = $('gif-confirm').contains(document.activeElement);
       $('gif-confirm').hidden = true;
       $('gif-making').hidden = !yes;
       $('gif-anyway').onclick = null;
       $('gif-stop').onclick = null;
       making.answer = undefined;
+      if (inside && yes) $('gif-cancel').focus();
+      making.refocus = inside && !yes;
       resolve(yes);
     };
     making.answer = answer;
@@ -911,9 +922,12 @@ async function downloadGifs() {
     window.__gifs.ms = performance.now() - started;
     window.__gifs.cancelled = state.cancelled;
     making = undefined;
+    // Focus on the Cancel button, which hides, goes back to the download button
+    const refocus = state.refocus || $('gif-making').contains(document.activeElement) || $('gif-confirm').contains(document.activeElement);
     $('gif-confirm').hidden = true;
     $('gif-making').hidden = true;
     $('download-gif').hidden = format !== 'gif';
+    if (refocus) $(format === 'gif' ? 'download-gif' : 'download-png').focus();
     finished();
   }
 }
@@ -1053,6 +1067,7 @@ async function showAdjusted(fresh) {
     }
   } catch (error) {
     showError(error.reason ?? 'other', sentence(error.message));
+    announce(`${LEADS[error.reason] ?? LEADS.other} ${sentence(error.message)}`);
     return;
   }
   if (ticket !== adjusting) return;
@@ -1110,7 +1125,7 @@ function show({ name, download, gpx, notes = [] }) {
 // The downloads stay in the browser's cache, so a fresh worker loses none
 function recycle() {
   scenes.terminate();
-  scenes = new SceneWorker();
+  scenes = new Scenes(document.body.dataset.runtime);
   window.__scenes = scenes;
   window.__scene.recycled = true;
 }
@@ -1172,7 +1187,8 @@ async function buildScene(file, meta) {
   }
 }
 
-function buildFile(file) {
+async function buildFile(file) {
+  await checkKept();
   const name = file.name;
   // The tool names its files after the GPX file's name without its extension
   const stem = name.replace(/(.)\.[^.]*$/, '$1');
@@ -1184,6 +1200,7 @@ function sampleScene(meta) {
 }
 
 async function showSample(button) {
+  await checkKept();
   build?.abort();
   build = undefined;
   last = undefined;
@@ -1244,6 +1261,16 @@ $('file').addEventListener('change', () => {
   build?.abort();
   queue(() => buildFile(file));
 });
+
+// The scene worker's downloads get a head start once a visitor reaches for
+// a file or a control, unless they asked the browser to save data
+function headStart() {
+  if (!navigator.connection?.saveData) scenes.start();
+}
+
+$('file').addEventListener('click', headStart);
+window.addEventListener('dragenter', (event) => event.dataTransfer?.types.includes('Files') && headStart());
+for (const type of ['pointerdown', 'focusin']) $('controls').addEventListener(type, headStart);
 
 // Dropping a file anywhere else would open it in place of the page
 for (const type of ['dragover', 'drop']) window.addEventListener(type, (event) => event.preventDefault());
@@ -1383,6 +1410,9 @@ async function resetAll() {
   pressLooks();
   hike.reset();
   save();
+  back = [];
+  unchecked = [];
+  keptGif = false;
   $('kept').hidden = true;
   announce('Everything is back to its default.');
   await refresh();
@@ -1407,57 +1437,84 @@ function save() {
   settings.save(options, unticked());
 }
 
-// The kept settings back on the controls. A value the controls or the
-// tool's checks no longer take is dropped
-async function restore() {
+// The kept settings that are back on the controls, and those among them the
+// tool has yet to check
+let back = [];
+let unchecked = [];
+let keptGif = false;
+
+// Whether a number lies in the range the tool gives for its option. A
+// slider keeps a number typed past its ends, so the range is asked here
+function inRange(option, value) {
+  if (option.kind !== 'number' || !option.range || typeof value !== 'number') return true;
+  return value >= option.range[0] && value <= option.range[1];
+}
+
+// The kept settings back on the controls. A value the controls no longer
+// take, or a number outside its option's range, is dropped
+function restore() {
   $('remember-set').hidden = !settings.store;
   const { options, skip } = settings.load();
   $('remember').checked = settings.remember;
-  const gif = options[FORMAT] === 'gif';
-  if (gif) showFormat('gif');
-  let back = [];
+  keptGif = options[FORMAT] === 'gif';
+  if (keptGif) showFormat('gif');
   for (const [name, value] of Object.entries(options)) {
     const control = controls.get(name);
     if (!control || NOT_KEPT.includes(name)) continue;
     control.value = value;
-    if (control.value === value) back.push(name);
+    if (control.value === value && inRange(control.option, value)) back.push(name);
     else control.value = undefined;
   }
-  if (back.length) {
-    try {
-      await scenes.check('options', valuesOf(back));
-    } catch {
-      const taken = [];
-      for (const name of back) {
-        try {
-          await scenes.check('options', { [name]: valueOf(name) });
-          taken.push(name);
-        } catch (error) {
-          // A worker that failed to start says nothing about the value
-          if (error.reason === 'usage') controls.get(name).value = undefined;
-          else taken.push(name);
-        }
-      }
-      back = taken;
-    }
-  }
+  unchecked = back.filter((name) => typed(controls.get(name).option));
   for (const { box } of servers.boxes) box.checked = !skip.includes(box.value);
+  showKept();
+}
+
+// The kept values on the diorama and the sliders, and named on the first
+// screen in the order the page shows them
+function showKept() {
   for (const name of back) if (route(name) === 'live') setLive(name);
   if (back.includes('size')) setLive('aspect');
   nameDownload();
   bounds();
   pressLooks();
   save();
-  // Named in the order the page shows them
   const names = [...document.querySelectorAll('#controls [data-option], #controls .servers')].flatMap((shown) => {
     if (shown.dataset.option) return back.includes(shown.dataset.option) ? [label(shown.dataset.option)] : [];
     return unticked().length ? ['Map data servers'] : [];
   });
-  if (gif) names.unshift('GIF animation');
-  if (names.length) {
-    $('kept-text').textContent = `Your settings from last time are back: ${list(names)}.`;
-    $('kept').hidden = false;
+  if (keptGif) names.unshift('GIF animation');
+  $('kept-text').textContent = names.length ? `Your settings from last time are back: ${list(names)}.` : '';
+  $('kept').hidden = names.length === 0;
+}
+
+// The tool checks the kept values with the first hike, as its checks need
+// the scene worker, which a page with no hike hasn't started. A value the
+// tool no longer takes is dropped
+async function checkKept() {
+  const names = unchecked;
+  unchecked = [];
+  if (names.length === 0) return;
+  try {
+    await scenes.check('options', valuesOf(names));
+    return;
+  } catch {
+    // One of them is wrong, or the worker didn't start: each is tried alone
   }
+  const dropped = [];
+  for (const name of names) {
+    try {
+      await scenes.check('options', { [name]: valueOf(name) });
+    } catch (error) {
+      // A worker that failed to start says nothing about the value
+      if (error.reason === 'usage') dropped.push(name);
+    }
+  }
+  if (dropped.length === 0) return;
+  for (const name of dropped) controls.get(name).value = undefined;
+  back = back.filter((name) => !dropped.includes(name));
+  for (const name of dropped) if (route(name) === 'live') setLive(name);
+  showKept();
 }
 
 function list(names) {
@@ -1469,15 +1526,16 @@ $('remember').addEventListener('change', () => {
   save();
   announce(settings.remember ? 'Your settings are kept in this browser.' : 'Your settings are no longer kept in this browser.');
 });
-$('kept-reset').addEventListener('click', () => queue(resetAll));
+$('kept-reset').addEventListener('click', () => {
+  // The notice hides with its button, so focus goes on to the file field
+  $('file').focus();
+  queue(resetAll);
+});
 
 // --- The cache
 
 async function showCache() {
-  // A worker replaced meanwhile answers nothing, and the next build asks again
-  const size = await scenes.cacheSize().catch(() => undefined);
-  if (!size) return;
-  const { bytes, entries } = size;
+  const { bytes, entries } = await scenes.cacheSize();
   window.__scene.cache = { bytes, entries };
   $('cache').textContent = entries
     ? `Your browser has saved ${(bytes / 1e6).toFixed(1)}MB of downloads from the data services, so the same hike builds again without downloading anything.`
@@ -1498,7 +1556,7 @@ controls.get('theme').input.addEventListener('change', () => {
 setLive('aspect');
 nameDownload();
 pressLooks();
-queue(restore);
+restore();
 
 window.__controls = {
   shown: [...document.querySelectorAll('[data-option]')].map((element) => element.dataset.option),

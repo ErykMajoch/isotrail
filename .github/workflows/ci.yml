@@ -191,8 +191,9 @@ jobs:
       - name: Build
         run: sh site/build.sh
 
-      # Reported, not limited: the page loads each part only when it needs it
-      - name: Report the site's size
+      # The whole site is reported. What a visitor fetches before choosing a
+      # hike has a limit, and the page check holds the page to that list
+      - name: Report the site's size and limit the page's weight
         run: node site/scripts/size.mjs >> "$GITHUB_STEP_SUMMARY"
 
       - name: Browser check of a scene built on the site's page

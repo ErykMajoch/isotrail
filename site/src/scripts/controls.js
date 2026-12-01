@@ -94,8 +94,11 @@ export function plainMessage(message) {
 const EXAMPLES = { 'credit-extra': 'example.com' };
 // Number fields that take whole numbers
 const WHOLE = ['N', 'PX'];
-// Steps of the sliders for numbers with a fraction
-const STEPS = { 'block-height': 0.05, occlusion: 0.05, 'soft-shadows': 0.1, 'prop-density': 0.05, outlines: 0.1, zoom: 0.05 };
+// Steps of the sliders for numbers with a fraction. Angles move a degree at
+// a time, so an arrow key is worth pressing, and a finer one can be typed
+const STEPS = {
+  'block-height': 0.05, occlusion: 0.05, 'soft-shadows': 0.1, 'prop-density': 0.05, outlines: 0.1, zoom: 0.05, pitch: 1, turn: 1, orbit: 1,
+};
 // Units in what a slider says as it moves
 const UNITS = { DEG: '°', SECONDS: 's', X: 'x' };
 const SEASON_ICONS = { auto: 'calendar', spring: 'sprout', summer: 'sun', autumn: 'leaf', winter: 'snowflake' };
