@@ -2,14 +2,12 @@
 import Icons from '../components/Icons.astro';
 import Head from '../components/Head.astro';
 import Top from '../components/Top.astro';
-import notices from '../notices.json';
 import lucide from '../icons/LICENSE-lucide?raw';
 import viteLicence from '../../node_modules/vite/LICENSE.md?raw';
 import '../styles/site.css';
 
 // Vite's own licence, without the list of what Vite itself bundles
 const vite = viteLicence.slice(viteLicence.indexOf('MIT License'), viteLicence.indexOf('# Licenses of bundled')).trim();
-const crates = new Set(notices.flatMap(({ crates: some }) => some.map(({ name, version }) => `${name} ${version}`))).size;
 ---
 <!doctype html>
 <html lang="en">
@@ -37,7 +35,6 @@ const crates = new Set(notices.flatMap(({ crates: some }) => some.map(({ name, v
   <h2 class="pixel" id="scripts">The page's scripts</h2>
   <p>The page's scripts are bundled by <a href="https://vite.dev">Vite</a>, which adds a small helper of its own for loading them, under this licence:</p>
   <pre class="licence">{vite}</pre>
-
 </main>
 <script>
   import '../scripts/theme.js';
