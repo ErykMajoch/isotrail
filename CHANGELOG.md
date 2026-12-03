@@ -4,6 +4,10 @@ All notable changes to `isotrail` are documented here.
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-03
+
+The code behind the web app at [isotrail.erykmajoch.com](https://isotrail.erykmajoch.com). The tool does the same as before, and its code now also runs in a browser. No new options. The scene file format is unchanged, so scene files made by 1.5.1 still work.
+
 ### Changed
 
 - Scene files are built with the same arithmetic on every system, so a GPX file gives the same scene on Windows, Linux and macOS. A new scene file can differ from one made by 1.5.1 in where its trees stand.
@@ -277,7 +281,8 @@ The first release: render any recorded hike as a pixel-art diorama PNG.
 - **Style lab:** `isotrail style-lab` renders every mesher, scale and palette on one labelled contact sheet.
 - Prebuilt binaries for Windows, Linux and macOS.
 
-[Unreleased]: https://github.com/ErykMajoch/isotrail/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/ErykMajoch/isotrail/compare/v1.5.2...HEAD
+[1.5.2]: https://github.com/ErykMajoch/isotrail/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/ErykMajoch/isotrail/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/ErykMajoch/isotrail/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/ErykMajoch/isotrail/compare/v1.4.0...v1.4.1

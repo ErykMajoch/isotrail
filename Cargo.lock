@@ -1160,7 +1160,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "isotrail-bundle"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "miniz_oxide 0.9.1",
  "postcard",
@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-cli"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-export"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "anyhow",
  "gif",
@@ -1212,7 +1212,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-geo"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "chrono",
  "directories",
@@ -1232,7 +1232,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-options"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-render"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -1275,7 +1275,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-scene"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "console_error_panic_hook",
  "isotrail-bundle",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-testkit"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "gif",
  "isotrail-bundle",
@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-track"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1316,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "isotrail-web"
-version = "1.5.1"
+version = "1.5.2"
 dependencies = [
  "anyhow",
  "chrono",
