@@ -16,7 +16,7 @@ const DIST = fileURLToPath(new URL('../dist', import.meta.url));
 export const LIMIT = 80000;
 
 // The paths the page fetches before a hike is chosen: the page, and what
-// its scripts, style sheets and preloads name, with what those import
+// its scripts, style sheets, preloads and icons name, with what those import
 export async function firstView(dist = DIST) {
   const found = ['/index.html'];
   const add = (path) => {
@@ -25,7 +25,7 @@ export async function firstView(dist = DIST) {
   const page = await readFile(join(dist, 'index.html'), 'utf8');
   for (const [tag] of page.matchAll(/<(?:script|link)\b[^>]*>/g)) {
     const address = /\b(?:src|href)="([^"]+)"/.exec(tag)?.[1];
-    if (address && (tag.startsWith('<script') || /\brel="(?:stylesheet|preload|modulepreload)"/.test(tag))) add(address);
+    if (address && (tag.startsWith('<script') || /\brel="(?:stylesheet|preload|modulepreload|icon)"/.test(tag))) add(address);
   }
   for (const path of found) {
     const text = /\.(?:js|css)$/.test(path) ? await readFile(join(dist, path), 'utf8') : '';
