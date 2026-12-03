@@ -26,6 +26,9 @@ const TYPES = {
   '.js': 'text/javascript',
   '.mjs': 'text/javascript',
   '.wasm': 'application/wasm',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
 };
 
 // Paths the server answers as one of the services
@@ -127,6 +130,14 @@ export async function serve({ site } = {}) {
     } else if (path === '/weather/v1/forecast') {
       file = recorded(join(FIXTURES, 'weather', 'api.open-meteo.com', 'v1', 'forecast'), query);
     }
+    // As Cloudflare Pages serves a site: /about from about.html, and the
+    // site's own page for an address with nothing at it
+    let status = 200;
+    if (site && file && !existsSync(file) && !extname(file) && existsSync(`${file}.html`)) file = `${file}.html`;
+    if (site && !SERVICE.test(path) && (!file || !existsSync(file)) && existsSync(join(site, '404.html'))) {
+      file = join(site, '404.html');
+      status = 404;
+    }
     if (!file || !existsSync(file)) {
       res.writeHead(404).end();
       return;
@@ -134,7 +145,7 @@ export async function serve({ site } = {}) {
     const bytes = await readFile(file);
     const type = TYPES[extname(file)] ?? 'application/octet-stream';
     const headers = site && !SERVICE.test(path) ? headersFor(rules, path) : {};
-    res.writeHead(200, { 'content-type': type, ...headers, 'content-length': bytes.length }).end(bytes);
+    res.writeHead(status, { 'content-type': type, ...headers, 'content-length': bytes.length }).end(bytes);
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;

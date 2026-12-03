@@ -24,6 +24,10 @@ isotrail turns a GPX file from Strava, Garmin or AllTrails into a small 3D pixel
   <img src="docs/images/hero.gif" alt="An animation of a hike along Derwent Edge: the route draws itself past the reservoir while the camera turns, and the stats count up in a panel on the left">
 </p>
 
+<p align="center">
+  <a href="https://isotrail.erykmajoch.com"><strong>Try it in your browser!</strong></a><br>
+</p>
+
 ## Features
 
 - The actual terrain around your route, with its woods, lakes and paths

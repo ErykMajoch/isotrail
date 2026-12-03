@@ -3,7 +3,8 @@
 // show, the scene file it hands back, the tabs, the looks and the controls,
 // PNG and GIF downloads, the settings it keeps, phone and desktop sizes with
 // an accessibility scan of each tab, a window zoomed to 400%, forced colours,
-// touch, and memory. The first view must fetch only what the weight limit
+// touch, memory, and the about, licences and missing pages with what a
+// link preview reads. The first view must fetch only what the weight limit
 // counts (scripts/size.mjs)
 //
 //   node site/test/page.mjs [chrome|edge] [--webgl] [--site DIR] [--shots DIR]
@@ -455,7 +456,7 @@ async function flagless() {
     const found = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement;
-      if (!parent || command.contains(parent) || parent.closest('script, style, svg') || !parent.checkVisibility()) continue;
+      if (!parent || command?.contains(parent) || parent.closest('script, style, svg') || !parent.checkVisibility()) continue;
       for (const match of node.textContent.matchAll(/--[a-z]/gi)) found.push(node.textContent.slice(Math.max(0, match.index - 20), match.index + 20));
     }
     return found;
@@ -591,9 +592,12 @@ try {
   check('first view: no flag names in its words', ...(await flagless()));
   // The weight limit counts the files the page names. The browser must fetch
   // those and nothing else, so the scene worker starts with the first hike
-  const weighed = (await firstView(SITE)).toSorted();
+  // The limit counts both icons, and a browser fetches one of them, or none
+  // when it has no tab to show it in
+  const icon = (path) => /^\/favicon\.(?:ico|svg)$/.test(path);
+  const weighed = (await firstView(SITE)).filter((path) => !icon(path)).toSorted();
   const fetched = (seen) => [...new Set(seen.map(({ url }) => new URL(url, ORIGIN).pathname).map((path) => (path === '/' ? '/index.html' : path)))]
-    .filter((path) => path !== '/favicon.ico').toSorted();
+    .filter((path) => !icon(path)).toSorted();
   check('first view: it fetches the files the weight limit counts, and no others', JSON.stringify(fetched(state.seen)) === JSON.stringify(weighed),
     `fetched ${fetched(state.seen).join(' ')}; counted ${weighed.join(' ')}`);
   const visits = state.seen.length;
@@ -1773,6 +1777,70 @@ try {
   await settled();
   check('after them all: a dropped file still builds', (await cdp.evaluate('window.__scene.state')) === 'built' && (await scene()).equals(walk));
   check('after them all: and shows', await ready());
+
+  // What a link preview and a browser tab read from the page
+  const head = await cdp.evaluate(`(async () => {
+    const meta = (name) => document.querySelector('meta[property="' + name + '"], meta[name="' + name + '"]')?.content;
+    const fetched = async (address) => {
+      const response = await fetch(address);
+      return { status: response.status, type: response.headers.get('content-type'), bytes: (await response.arrayBuffer()).byteLength };
+    };
+    return {
+      title: document.title,
+      image: meta('og:image'),
+      card: meta('twitter:card'),
+      canonical: document.querySelector('link[rel=canonical]')?.href,
+      beacon: !!document.querySelector('script[src*="cloudflareinsights"]'),
+      files: Object.fromEntries(await Promise.all(['/social.png', '/favicon.ico', '/favicon.svg', '/apple-touch-icon.png']
+        .map(async (address) => [address, await fetched(address)]))),
+      footer: document.querySelector('footer').textContent.replace(/\\s+/g, ' '),
+      about: document.querySelector('footer a[href="/about"]')?.textContent,
+    };
+  })()`);
+  check('head: a title, a large picture for link previews and the public address', head.title.startsWith('isotrail') && head.card === 'summary_large_image' &&
+    head.image === 'https://isotrail.erykmajoch.com/social.png' && head.canonical === 'https://isotrail.erykmajoch.com/', JSON.stringify(head));
+  check('head: no visit counter in a build without its token', !head.beacon);
+  check('head: the picture and the icons are served', Object.values(head.files).every(({ status, bytes }) => status === 200 && bytes > 0) &&
+    head.files['/social.png'].type === 'image/png', JSON.stringify(head.files));
+  const social = decodePng(await readFile(join(SITE, 'social.png')));
+  check('head: the picture is 1200 by 630', social.width === 1200 && social.height === 630, `${social.width}x${social.height}`);
+  check('footer: free, no adverts, and a link to the about page', head.footer.includes('isotrail is free and has no adverts.') && head.about === 'About, privacy and credits', head.footer);
+
+  // The about, licences and missing pages
+  const visit = async (path) => {
+    await cdp.send('Page.navigate', { url: `${ORIGIN}${path}` });
+    await cdp.waitFor("document.readyState === 'complete'");
+    return cdp.evaluate(`(async () => ({
+      status: (await fetch(location.href)).status,
+      heading: document.querySelector('h1')?.textContent,
+      text: document.querySelector('main').textContent.replace(/\\s+/g, ' '),
+      links: [...document.querySelectorAll('main a')].map((a) => a.getAttribute('href')),
+      home: !!document.querySelector('header a[href="/"]'),
+      theme: !!document.getElementById('theme'),
+      icon: !!document.querySelector('link[rel=icon]'),
+    }))()`);
+  };
+  const about = await visit('/about');
+  check('about: the page is found at /about, with its heading', about.status === 200 && about.heading === 'About isotrail', JSON.stringify(about.heading));
+  check('about: it says the file is never uploaded, and what each service learns', ['Your GPX file is never uploaded.', 'Terrain Tiles',
+    'dresel.systems', 'VK Maps', 'overpass-api.de', 'Open-Meteo', 'the days you walked', 'None of them gets your file'].every((words) => about.text.includes(words)));
+  check('about: it names the visit counter and says it sets no cookies', about.text.includes('Cloudflare Web Analytics') && about.text.includes('It sets no cookies'));
+  check('about: free, no adverts, and the credits', about.text.includes('isotrail is free and has no adverts') && about.text.includes('OpenStreetMap contributors') &&
+    about.text.includes('CC BY 4.0'));
+  check('about: links home, to the licences, and the header leads back', about.links.includes('/') && about.links.includes('/notices') && about.home && about.theme && about.icon);
+  check('about: the accessibility scan finds nothing serious', ...scanned(await scan()));
+  check('about: no flag names in its words', ...(await flagless()));
+  await shot('8-about');
+  const notices = await visit('/notices');
+  check('licences: the page lists the crates, the icons and the bundler', notices.status === 200 && notices.heading === 'Licences' &&
+    /include \d{2,} crates/.test(notices.text) && notices.text.includes('Lucide') && notices.text.includes('VoidZero Inc. and Vite contributors') &&
+    notices.text.includes('wgpu'), notices.text.slice(0, 200));
+  check('licences: the accessibility scan finds nothing serious', ...scanned(await scan()));
+  const lost = await visit('/no/such/page');
+  check('missing: an unknown address answers 404 with a page that leads home', lost.status === 404 && lost.heading === "There's nothing here" &&
+    lost.links.includes('/') && lost.home, JSON.stringify(lost));
+  check('missing: the accessibility scan finds nothing serious', ...scanned(await scan()));
+  await shot('9-missing');
   check('no script error on the page', cdp.exceptions.length === 0, cdp.exceptions.join(' | '));
   check('no Content-Security-Policy violation on any screen', violations.length === 0, [...new Set(violations)].join(' | '));
 } catch (error) {

@@ -1,0 +1,42 @@
+---
+// What every page puts in its <head>: the words a search or a link preview
+// shows, the icons, the theme chosen on an earlier visit, the pixel font,
+// and the visit counter when the build is given its token
+import monogram from '../monogram.woff?url';
+
+const { title, description, path } = Astro.props;
+const url = path && new URL(path, Astro.site).href;
+const image = new URL('/social.png', Astro.site).href;
+
+// Cloudflare Web Analytics, only in a build for the public site
+const token = process.env.ISOTRAIL_ANALYTICS_TOKEN?.trim();
+if (token && !/^[0-9a-f]{32}$/i.test(token)) {
+  throw new Error('ISOTRAIL_ANALYTICS_TOKEN is not a Web Analytics token; copy the 32 letters and digits of "token" from the site\'s snippet');
+}
+const beacon = token && JSON.stringify({ token });
+---
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>{title}</title>
+<meta name="description" content={description}>
+{url && <link rel="canonical" href={url}>}
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#10141f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#c7cfcc" media="(prefers-color-scheme: light)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="isotrail">
+<meta property="og:title" content={title}>
+<meta property="og:description" content={description}>
+{url && <meta property="og:url" content={url}>}
+<meta property="og:image" content={image}>
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A pixel-art model of a mountain range with a red route around its peaks, under the name isotrail">
+<meta name="twitter:card" content="summary_large_image">
+<script is:inline src="/set-theme.js"></script>
+<link rel="preload" href={monogram} as="font" type="font/woff" crossorigin>
+<slot />
+{beacon && <script is:inline defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon={beacon}></script>}

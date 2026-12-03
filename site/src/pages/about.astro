@@ -1,0 +1,57 @@
+---
+import Icons from '../components/Icons.astro';
+import Head from '../components/Head.astro';
+import Top from '../components/Top.astro';
+import '../styles/site.css';
+---
+<!doctype html>
+<html lang="en">
+<head>
+<Head title="About isotrail: privacy and credits" description="What the isotrail web app does with your GPX file, what the data services learn, and who made the data and code it uses." path="/about" />
+</head>
+<body>
+<Icons />
+<Top />
+<main class="prose cut">
+  <h1 class="pixel big">About isotrail</h1>
+  <p>isotrail turns the GPX file of a hike into a small 3D pixel-art model of the real landscape. This page does it in your browser, with nothing to install. The same tool also runs on your own computer, from <a href="https://github.com/ErykMajoch/isotrail">the command line</a>.</p>
+  <p><a href="/">Back to the app</a></p>
+
+  <h2 class="pixel" id="privacy">Your file stays with you</h2>
+  <p>Your GPX file is never uploaded. The page reads it and builds the diorama on your device. The PNG and GIF downloads are made on your device too.</p>
+  <p>Your browser keeps the answers from the data services, so the same hike builds again without downloading anything. The button at the bottom of the app clears them.</p>
+  <p>While "Remember my settings in this browser" is on, your settings are kept in this browser for your next visit. Your GPX file, the diorama, its title, subtitle and date are never kept. Your choice of the light or dark theme is kept on its own.</p>
+
+  <h2 class="pixel" id="services">What the data services learn</h2>
+  <p>To build a diorama, the page asks three kinds of service for data. Like any website, each of them sees your IP address and your browser.</p>
+  <ul>
+    <li><strong>Elevation:</strong> <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a> on AWS is asked for the map tiles that cover the area around your route.</li>
+    <li><strong>Map data:</strong> an OpenStreetMap server is asked for the paths, woods and water in that area. The page tries <a href="https://ovp.dresel.systems">dresel.systems</a> where it covers the area, then <a href="https://maps.mail.ru/osm/tools/overpass/">VK Maps</a>, then <a href="https://overpass-api.de">overpass-api.de</a>. You can leave any of them out with the "Map data servers" boxes in the Land tab.</li>
+    <li><strong>Weather:</strong> <a href="https://open-meteo.com/">Open-Meteo</a> is asked about the days you walked, and the two weeks before them for the snow. It gets a point near the middle of your route. A long route gets one point for about every 20km, up to eight. Each point is rounded to about a kilometre, with the average height you walked there.</li>
+  </ul>
+  <p>None of them gets your file, your times or the line of your route.</p>
+
+  <h2 class="pixel" id="visits">Counting visits</h2>
+  <p>The site counts its visits with <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>. It sets no cookies and keeps nothing in your browser. It records the page you opened, the site you came from, your browser and country, and how fast the page loaded. It doesn't follow you to other sites.</p>
+
+  <h2 class="pixel" id="free">Free, with no adverts</h2>
+  <p>isotrail is free and has no adverts, and it will stay that way. Open-Meteo's free weather service is for non-commercial use only.</p>
+
+  <h2 class="pixel" id="credits">Credits</h2>
+  <ul>
+    <li>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, under the <a href="https://opendatacommons.org/licenses/odbl/">ODbL</a>, through the <a href="https://wiki.openstreetmap.org/wiki/Overpass_API">Overpass API</a></li>
+    <li>Elevation from <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a> on AWS Open Data, built by <a href="https://github.com/tilezen/joerd">Tilezen joerd</a> from <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">these sources</a></li>
+    <li>Weather by <a href="https://open-meteo.com/">Open-Meteo.com</a>, under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></li>
+    <li>Time zones from <a href="https://github.com/ringsaturn/tzf-rs">tzf-rs</a>, with <a href="https://github.com/evansiroky/timezone-boundary-builder">timezone-boundary-builder</a> data © OpenStreetMap contributors (ODbL)</li>
+    <li>Palettes by AdamCYounis, Kerrie Lake and Adigun A. Polack, listed in <a href="https://github.com/ErykMajoch/isotrail/blob/main/assets/README.md">the palettes' credits</a></li>
+    <li>The <a href="https://datagoblin.itch.io/monogram">monogram</a> font by Vinícius Menézio (CC0)</li>
+    <li>Icons from <a href="https://lucide.dev">Lucide</a> (ISC) and the GitHub mark from <a href="https://simpleicons.org">Simple Icons</a> (CC0)</li>
+  </ul>
+  <p>Every PNG and GIF carries a small data credit. If you turn it off, the page gives you the credit to put in your caption instead.</p>
+  <p>The page is made of code by many people, under their own licences. <a href="/notices">The licences of the code the page runs</a> lists them all.</p>
+</main>
+<script>
+  import '../scripts/theme.js';
+</script>
+</body>
+</html>

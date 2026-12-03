@@ -10,7 +10,12 @@
 /runtime/:hash/scene/pkg/isotrail_scene_bg.wasm
   Content-Type: application/wasm
 
+# Cloudflare compresses only the types on its list, so the time zones go
+# under a binary type from it
+/runtime/:hash/scene/pkg/lite.tzb
+  Content-Type: application/x-protobuf
+
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob: https://s3.amazonaws.com https://ovp.dresel.systems https://maps.mail.ru https://overpass-api.de https://archive-api.open-meteo.com https://api.open-meteo.com; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com/beacon.min.js; style-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob: https://s3.amazonaws.com https://ovp.dresel.systems https://maps.mail.ru https://overpass-api.de https://archive-api.open-meteo.com https://api.open-meteo.com https://cloudflareinsights.com; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

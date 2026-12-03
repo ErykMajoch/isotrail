@@ -1,0 +1,27 @@
+---
+import Icon from '../components/Icon.astro';
+import Icons from '../components/Icons.astro';
+import Head from '../components/Head.astro';
+import Top from '../components/Top.astro';
+import '../styles/site.css';
+---
+<!doctype html>
+<html lang="en">
+<head>
+<Head title="Page not found: isotrail" description="There's no page at this address on the isotrail site." />
+<meta name="robots" content="noindex">
+</head>
+<body>
+<Icons />
+<Top />
+<main class="prose lost cut">
+  <Icon name="box" size="huge" />
+  <h1 class="pixel big">There's nothing here</h1>
+  <p>This address doesn't lead to a page. It may have been typed wrong, or the page may have moved.</p>
+  <p><a href="/">Make a diorama from your hike</a> or <a href="/about">read about isotrail</a>.</p>
+</main>
+<script>
+  import '../scripts/theme.js';
+</script>
+</body>
+</html>

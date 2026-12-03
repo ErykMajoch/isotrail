@@ -2,34 +2,22 @@
 import runtime from '../runtime.json';
 import samples from '../samples.json';
 import { TABS } from '../scripts/layout.js';
-import monogram from '../monogram.woff?url';
 import Icon from '../components/Icon.astro';
 import Icons from '../components/Icons.astro';
+import Head from '../components/Head.astro';
+import Top from '../components/Top.astro';
 import '../styles/site.css';
 ---
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<title>isotrail: your hikes as little pixel worlds</title>
-<meta name="description" content="Turn the GPX file of a hike into a little pixel-art diorama, right in your browser.">
-<script is:inline src="/set-theme.js"></script>
-<link rel="preload" href={monogram} as="font" type="font/woff" crossorigin>
+<Head title="isotrail: your hikes as little pixel worlds" description="Turn the GPX file of a hike into a little pixel-art diorama, right in your browser." path="/">
 <script is:inline type="module" src={`${runtime.path}isotrail-embed.js`}></script>
+</Head>
 </head>
 <body data-runtime={runtime.path}>
 <Icons />
-<header class="top">
-  <Icon name="logo" size="logo" />
-  <h1 class="pixel big">isotrail</h1>
-  <p class="tagline">Turn a GPX file from your hike into a little pixel-art diorama.</p>
-  <div class="links">
-    <a class="github" id="tool" href="https://github.com/ErykMajoch/isotrail"><Icon name="github" />GitHub</a>
-    <button type="button" class="square" id="theme" aria-label="Switch to the light theme"><Icon name="sun" /></button>
-  </div>
-</header>
+<Top home />
 <main>
   <p class="visually-hidden" id="status" role="status"></p>
 
@@ -41,7 +29,7 @@ import '../styles/site.css';
         <Icon name="upload" size="large" />
         <span class="drop-title pixel" id="drop-title">Drop a GPX file here</span>
         <span class="drop-choose cut" id="drop-choose">Or pick one</span>
-        <span class="drop-note" id="drop-note">Your file stays in your browser. The terrain, map and weather services only see the area around your route and the days you walked it.</span>
+        <span class="drop-note" id="drop-note">Your file stays in your browser. The data services see only the area around your route. The weather service also sees the dates you walked it.</span>
       </label>
       <div class="samples cut">
         <h2 class="pixel" id="samples-title">Or try a sample walk</h2>
@@ -208,7 +196,8 @@ import '../styles/site.css';
 </main>
 <footer class="cut">
   <p><span id="cache">Downloads from the data services are saved in your browser, so the same hike builds again without downloading anything.</span> <button type="button" id="clear">Clear them</button></p>
-  <p>Your GPX file never leaves this page. To build the diorama, the page asks three services about the area around your route and the days you walked it. Terrain Tiles on AWS gives the heights, OpenStreetMap the map and Open-Meteo the weather.</p>
+  <p>Your GPX file never leaves this page. To build the diorama, the page asks the elevation and map services about the area around your route. It asks the weather service about the same area around the days you walked it.</p>
+  <p>isotrail is free and has no adverts. <a href="/about">About, privacy and credits</a></p>
 </footer>
 <script>
   import '../scripts/theme.js';

@@ -1,0 +1,22 @@
+---
+// The header: the name, the line under it, and the links. Away from the
+// app's own page the name leads back to it
+import Icon from './Icon.astro';
+
+const { home = false } = Astro.props;
+---
+<header class="top">
+  {home ? (
+    <>
+      <Icon name="logo" size="logo" />
+      <h1 class="pixel big">isotrail</h1>
+    </>
+  ) : (
+    <a class="home" href="/"><Icon name="logo" size="logo" /><span class="pixel big">isotrail</span></a>
+  )}
+  <p class="tagline">Turn a GPX file from your hike into a little pixel-art diorama.</p>
+  <div class="links">
+    <a class="github" id="tool" href="https://github.com/ErykMajoch/isotrail"><Icon name="github" />GitHub</a>
+    <button type="button" class="square" id="theme" aria-label="Switch to the light theme"><Icon name="sun" /></button>
+  </div>
+</header>

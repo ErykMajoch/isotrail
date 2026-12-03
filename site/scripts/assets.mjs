@@ -1,13 +1,13 @@
 // Makes what the pages need from the repository's assets: the monogram web
-// font, traced from the glyph grid the stills are drawn with, and the
-// colours of the built-in palettes
+// font, traced from the glyph grid the stills are drawn with, the colours of
+// the built-in palettes, and the site's icons from its pixel logo
 //
 //   node scripts/assets.mjs
 
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deflateSync } from 'node:zlib';
+import { crc32, deflateSync } from 'node:zlib';
 
 import opentype from 'opentype.js';
 
@@ -201,7 +201,83 @@ async function palettes() {
   return named;
 }
 
-const [woffBytes, colours] = await Promise.all([font(), palettes()]);
+// The logo's 16 by 16 pixels, as rows of colours or nothing
+function logo(svg) {
+  const pixels = Array.from({ length: 16 }, () => Array(16).fill(null));
+  for (const [, fill, path] of svg.matchAll(/<path fill="#([0-9a-f]{6})" d="([^"]+)"/g)) {
+    const colour = [0, 2, 4].map((at) => parseInt(fill.slice(at, at + 2), 16));
+    for (const [, x, y, width, height] of path.matchAll(/M(\d+) (\d+)h(\d+)v(\d+)h-\d+z/g)) {
+      for (let row = +y; row < +y + +height; row++) {
+        for (let column = +x; column < +x + +width; column++) pixels[row][column] = colour;
+      }
+    }
+  }
+  return pixels;
+}
+
+function png(width, height, rgba) {
+  const chunk = (type, data) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  const rows = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) rgba.copy(rows, y * (width * 4 + 1) + 1, y * width * 4, (y + 1) * width * 4);
+  const signature = Buffer.from('89504e470d0a1a0a', 'hex');
+  return Buffer.concat([signature, chunk('IHDR', header), chunk('IDAT', deflateSync(rows, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+}
+
+// The logo enlarged by whole pixels and centred on a square, over a colour
+// or over nothing
+function drawn(pixels, size, scale, background) {
+  const rgba = Buffer.alloc(size * size * 4);
+  const margin = (size - 16 * scale) / 2;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const colour = pixels[Math.floor((y - margin) / scale)]?.[Math.floor((x - margin) / scale)] ?? background;
+      if (colour) rgba.set([...colour, 255], (y * size + x) * 4);
+    }
+  }
+  return png(size, size, rgba);
+}
+
+// An icon file holding PNG pictures, as browsers read /favicon.ico
+function ico(pictures) {
+  const header = Buffer.alloc(6 + 16 * pictures.length);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(pictures.length, 4);
+  let at = header.length;
+  pictures.forEach(({ size, bytes }, i) => {
+    const entry = 6 + 16 * i;
+    header.set([size % 256, size % 256], entry);
+    header.writeUInt16LE(1, entry + 4);
+    header.writeUInt16LE(32, entry + 6);
+    header.writeUInt32LE(bytes.length, entry + 8);
+    header.writeUInt32LE(at, entry + 12);
+    at += bytes.length;
+  });
+  return Buffer.concat([header, ...pictures.map(({ bytes }) => bytes)]);
+}
+
+async function icons() {
+  const svg = await readFile(join(SITE, 'src', 'icons', 'logo.svg'), 'utf8');
+  const pixels = logo(svg);
+  const folder = join(SITE, 'public');
+  await writeFile(join(folder, 'favicon.svg'), svg);
+  await writeFile(join(folder, 'favicon.ico'), ico([16, 32].map((size) => ({ size, bytes: drawn(pixels, size, size / 16) }))));
+  // A home screen fills what is see-through with black, so this one sits on
+  // the diorama's frame colour
+  await writeFile(join(folder, 'apple-touch-icon.png'), drawn(pixels, 180, 10, [0x20, 0x2e, 0x37]));
+}
+
+const [woffBytes, colours] = await Promise.all([font(), palettes(), icons()]);
 await writeFile(join(SITE, 'src', 'monogram.woff'), woffBytes);
 await writeFile(join(SITE, 'src', 'palettes.json'), `${JSON.stringify(colours, null, 2)}\n`);
-console.log(`monogram.woff (${woffBytes.length} bytes) and palettes.json written to src/`);
+console.log(`monogram.woff (${woffBytes.length} bytes) and palettes.json written to src/, and the icons to public/`);
