@@ -1832,9 +1832,9 @@ try {
   check('about: no flag names in its words', ...(await flagless()));
   await shot('8-about');
   const notices = await visit('/notices');
-  check('licences: the page lists the crates, the icons and the bundler', notices.status === 200 && notices.heading === 'Licences' &&
-    /include \d{2,} crates/.test(notices.text) && notices.text.includes('Lucide') && notices.text.includes('VoidZero Inc. and Vite contributors') &&
-    notices.text.includes('wgpu'), notices.text.slice(0, 200));
+  check('licences: the page lists the font, the icons and the bundler', notices.status === 200 && notices.heading === 'Licences' &&
+    notices.text.includes('monogram') && notices.text.includes('Lucide') && notices.text.includes('VoidZero Inc. and Vite contributors'),
+    notices.text.slice(0, 200));
   check('licences: the accessibility scan finds nothing serious', ...scanned(await scan()));
   const lost = await visit('/no/such/page');
   check('missing: an unknown address answers 404 with a page that leads home', lost.status === 404 && lost.heading === "There's nothing here" &&
