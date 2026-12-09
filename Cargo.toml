@@ -43,7 +43,7 @@ url = "2.5.9"
 wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4.79"
 web-sys = "0.3.106"
-wgpu = { version = "30.0.1", default-features = false }
+wgpu = { version = "31.0.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
